@@ -1,0 +1,40 @@
+<!doctype html><meta charset="utf-8">
+<title>Cookie Sync</title>
+<style>
+:root{color-scheme:light dark}body{width:310px;margin:0;padding:14px;font:13px/1.45 system-ui}h1{font-size:15px;margin:0 0 8px}
+button{font:inherit;padding:6px 10px;margin:4px 4px 4px 0}input,textarea{font:inherit;width:100%;box-sizing:border-box;padding:6px}
+textarea{height:110px;font-size:12px}.err{color:#d33}.dim{opacity:.7}.small{font-size:12px}[hidden]{display:none}hr{border:0;border-top:1px solid #8884;margin:12px 0}
+#msg{white-space:pre-line;font-weight:600}dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:6px 0;font-size:12px}dt{opacity:.7}dd{margin:0;overflow-wrap:anywhere}
+#note{background:#8882;padding:6px;border-radius:4px}
+</style>
+<h1>Cookie Sync</h1>
+<p id="msg" role="status"></p>
+<section id="setup" hidden>
+  <p><b>First browser</b> (the one you're logged in to most)</p>
+  <label>Your sync server <input id="server" type="url" placeholder="https://sync.example.com" autocomplete="off" spellcheck="false"></label>
+  <p class="dim small">The address of your own Cookie Sync server. Nothing is synced until you start.</p>
+  <button id="create">Start syncing</button>
+  <hr><p><b>Other browsers</b></p>
+  <label>Sync code <input id="code" type="password" autocomplete="off"></label>
+  <button id="join">Join</button>
+</section>
+<section id="main" hidden>
+  <dl>
+    <dt>Server</dt><dd id="s-server"></dd>
+    <dt>Last sync</dt><dd id="s-last"></dd>
+    <dt>Synced cookies</dt><dd id="s-count"></dd>
+    <dt>Waiting to send</dt><dd id="s-pending"></dd>
+    <dt id="s-error-l">Last error</dt><dd id="s-error" class="err"></dd>
+  </dl>
+  <p id="note" class="small" hidden><span id="note-text"></span> <button id="dismiss">OK</button></p>
+  <button id="copy">Copy sync code</button><button id="pause"></button>
+  <p class="dim small">The code gives full access to your logins. Paste it only into your own browsers.</p>
+  <button id="here" hidden></button>
+  <details><summary>Sites that are never synced</summary>
+    <p class="dim small">One site per line. Applies to this browser only. Sites you add are kept when the built-in list changes.</p>
+    <textarea id="exclude" spellcheck="false" aria-label="Sites that are never synced, one per line"></textarea>
+    <button id="save">Save</button><button id="defaults">Restore built-in sites</button>
+  </details>
+  <button id="leave">Disconnect this browser</button>
+</section>
+<script type="module" src="popup.js"></script>

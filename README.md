@@ -1,0 +1,187 @@
+# Cookie Sync
+
+Keeps you signed in across your own Chromium browsers. Cookies are encrypted in the browser before they leave it, and stored on a small server that you run yourself.
+
+- `extension/`: Chrome extension (Manifest V3, no build step, no dependencies)
+- `server/`: sync server (Bun + SQLite, one file) and a Docker Compose file
+- `test/`: unit tests and an end-to-end test with real browser profiles
+
+Cookie Sync is a personal tool. There is no hosted service, no account system and no telemetry. If you do not want to run a server, this is not for you.
+
+## How it works
+
+```
+ Browser A                         Your server                        Browser B
+ +-----------------+           +------------------+           +-----------------+
+ | cookie changes  |  HTTPS/   | opaque id        |  HTTPS/   | apply cookie    |
+ | -> encrypt  ----+--HTTP---> | timestamp        | <--HTTP---+-- decrypt       |
+ |    (AES-GCM)    |           | ciphertext       |           |                 |
+ +-----------------+           +------------------+           +-----------------+
+        ^                      cannot read cookies                    ^
+        +------------------ same 32-byte sync code -------------------+
+```
+
+When you start syncing, the extension creates a random 32-byte key. This is the sync code. Everything else is derived from it with HKDF-SHA256:
+
+| Derived value | Used for |
+|---|---|
+| auth token | Bearer token sent to the server. The server stores only its SHA-256 hash to identify your "space". |
+| encryption key | AES-256-GCM. Each cookie record is encrypted with a random 96-bit IV; the record id is bound in as associated data. |
+| id key | HMAC-SHA256 over a cookie's identity (domain, path, name, partition), so the server sees a stable but opaque record id. |
+
+Each cookie (and each deletion) is one record: `id`, a timestamp and the ciphertext. Browsers push changes after about a second and keep a long-poll request open (the server holds it for up to 20 seconds) to receive changes from the others. An alarm wakes the extension every 30 seconds in case the browser has stopped its background worker. When two browsers change the same cookie, the later timestamp wins.
+
+The sync code you copy has the form `<server URL>#<key>`, so a second browser needs nothing else.
+
+## What is synced, and what is not
+
+Synced: cookies, including session cookies, HttpOnly and Secure cookies and partitioned cookies, with their attributes (domain, path, SameSite, expiry).
+
+Never synced:
+
+- Anything that is not a cookie: localStorage, IndexedDB, service workers, tokens kept in page storage. Sites that keep your login there will not follow you.
+- Incognito windows (the extension is not allowed in incognito).
+- Sites on the exclusion list. The default list covers Google and YouTube, Apple and iCloud, PayPal, a number of German banks and brokers, and `localhost` and `127.0.0.1`. Google binds sessions to the device and manages Chrome's own sign-in, so copying them tends to sign you out everywhere. You can edit the list in the popup. See `DEFAULT_EXCLUDE` in `extension/lib.js` for the exact default.
+- Tracking cookies and bot-check cookies that only work for the browser that earned them (for example `_ga`, `_fbp`, `cf_clearance`, `__cf_bm`, `datadome`). The pattern is `SKIP` in `extension/lib.js`.
+
+## Behaviour you should know about
+
+**Joining.** The first browser ("Start syncing") uploads its cookies. A browser that joins later compares site by site. For a site that has logins on both sides, the whole site is taken from one side, because mixing two sessions usually breaks both. The side with more HttpOnly cookies wins (a guess at "signed in"); on a tie the server's copy wins. Cookies on a site that the other side does not have are added. Local cookies that the server does not have for a site it already knows are removed from the joining browser.
+
+**Deletions.** Signing out of a site (an explicit cookie removal) is shared, so you are signed out everywhere. Two guards exist:
+
+- Deletions are held back for 3 seconds before they are sent.
+- If cookies of 5 or more sites are removed in that window (what "clear browsing data" looks like), they are treated as a local clean-up: the deletions stay in this browser and the others keep their cookies. The popup shows a note when this happens.
+
+Cookies that merely expire or are evicted are not shared as deletions.
+
+**Coming back online.** A browser that has been offline or asleep for more than 2 minutes first takes the other browsers' newer state, then shares its own changes. Session cookies (no expiry date) from the server are not applied after a plain browser restart if the browser no longer has them, since closing the browser ended that session.
+
+**Pausing and disconnecting.** Pause stops sending and receiving without forgetting the code. Disconnect forgets the code and local sync state; cookies already in the browser stay as they are. Neither deletes anything on the server.
+
+## Security model
+
+- The server and anyone on the network path can see: how many records exist, their opaque ids, timestamps, ciphertext sizes, your IP address and when each browser syncs. They cannot read cookie names, domains or values.
+- **The sync code is a master password for your logins.** Whoever has it can decrypt every synced cookie and use those sessions. Treat it like a password manager master password. Do not paste it into chats or notes.
+- The code is stored unencrypted in the extension's local storage in each browser profile, like the cookies themselves.
+- A malicious or compromised server cannot read or forge records, but it can withhold, delete or roll back records to an older version, and it can refuse service.
+- The server does not authenticate anything except "knows the token". Anyone who obtains the token (which is derived from the code) can read ciphertext and write records.
+- Records are authenticated, so a record that fails decryption is dropped by the receiving browser. Someone who has the token but not the key could still overwrite valid records with garbage and cause logins to be lost until the next change.
+
+### HTTP versus HTTPS
+
+The server speaks plain HTTP. The cookies inside are encrypted either way, but over plain HTTP the bearer token and metadata are visible to anyone on the path, and the token lets them read ciphertext and overwrite records. So:
+
+- Run the server on a private network, such as a VPN or tailnet, and bind it only to that address; or
+- Put a TLS reverse proxy (Caddy, nginx, Traefik) in front of it and use an `https://` server URL.
+
+Do not expose the plain HTTP port to the internet.
+
+### Limits of this approach
+
+- **Sessions bound to a device.** Some sites tie a session to IP address, TLS fingerprint, user agent or a device key. Copying cookies to another machine will not work there, or will sign you out.
+- **Risk of account flags.** The same session showing up from several browsers or IPs can trigger a re-login, a security check or, rarely, a temporary lock. Exclude important accounts (banking, email, anything you cannot afford to have flagged). Use at your own risk.
+- **Session cookies** have no expiry; they are synced while the browsers run but may be dropped by one browser on restart.
+- A site that rotates its session cookie on every request can cause a lot of sync traffic or races between browsers. Add such sites to the exclusion list.
+- Clocks: conflicts are decided by timestamps from the browsers. The server caps timestamps at 5 seconds in the future, but a browser with a wrong clock can still lose or win conflicts unfairly.
+- The server keeps at most 50,000 records per space and accepts new records after that only as updates to existing ones.
+
+## Install the extension
+
+Any Chromium-based browser from version 120 works (Chrome, Chromium, Edge, Brave, Vivaldi, and similar).
+
+1. Download `extension/` from this repository, or the zip from the latest release.
+2. Open `chrome://extensions` (or `edge://extensions`, `brave://extensions`) and turn on Developer mode.
+3. Click Load unpacked and choose the `extension` folder. Keep the folder where it is; the browser loads it from there.
+4. Pin the Cookie Sync icon if you want to see it.
+
+There is no Chrome Web Store listing. Chrome may show a "disable developer mode extensions" prompt on some systems; that is a limit of side-loading.
+
+## Run the server
+
+You need to choose where it runs. A small always-on machine (a home server, NAS, Raspberry Pi, VPS) is typical. Data is a single SQLite file.
+
+### Docker Compose
+
+```bash
+cd server
+docker compose up -d
+```
+
+The compose file mounts `server.ts` read-only and stores data in `./data`. By default it listens on `127.0.0.1` only, so to reach it from other devices set `BIND_ADDR` to the address of your VPN interface (or put a TLS reverse proxy in front). Copy `server/.env.example` to `server/.env` and adjust:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BIND_ADDR` | `127.0.0.1` | Host address the port is published on |
+| `HOST_PORT` | `8092` | Host port |
+| `MAX_SPACES` | `1` | How many separate sync codes ("spaces") the server accepts |
+| `SYNC_UID` / `SYNC_GID` | `1000` / `1000` | Container user; must be able to write `./data` |
+
+### Plain Bun
+
+```bash
+DATA_DIR=./data PORT=8092 bun server/server.ts
+```
+
+Create the data directory first. Environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATA_DIR` | `/data` | Directory for `sync.db` |
+| `PORT` | `8080` | Listening port |
+| `HOST` | `0.0.0.0` | Listening address; set `127.0.0.1` when a reverse proxy runs on the same machine |
+| `MAX_SPACES` | `1` | How many separate sync codes ("spaces") the server accepts |
+| `MAX_ROWS` | `50000` | Records kept per space |
+
+Check that it runs: `curl http://your-server:8092/alive` should print `ok`.
+
+## Connect your browsers
+
+1. In **one** browser (the one signed in to most of your sites), open Cookie Sync, enter the server URL (for example `http://your-server:8092`) and press **Start syncing**.
+2. Press **Copy sync code**.
+3. In every other browser, install the extension, paste the code into the field and press **Join**.
+4. Reload open tabs.
+
+Start syncing on one browser only. If you press "Start syncing" in a second browser you create a second, separate space (or get "server full"), not a shared one.
+
+## Reset
+
+Lost the code, or it leaked:
+
+1. Press **Disconnect this browser** in every browser.
+2. On the server stop it, delete `data/sync.db*`, start it again.
+3. Start again from one browser and join the others.
+
+If the code leaked, also sign out of the affected sites (or change passwords where it matters): session cookies that were synced stay valid on the site until you do, and the old code could have been used to read them.
+
+## Development and tests
+
+```bash
+bun run test:unit   # pure functions: crypto, cookie identity, filters
+bun run test:e2e    # two real browser profiles, the real extension and server
+bun run test        # both
+```
+
+The end-to-end test launches Chrome for Testing (or Chromium) headless with `--load-extension`. Branded Google Chrome no longer allows that flag, so you need a Chrome for Testing build. Point `CHROME` at the binary, or let the test find one installed with `agent-browser`. It uses local ports 18992 to 18996 and a temporary profile directory. Set `SYNC_SERVER=http://your-server:8092` to test against an existing server (this creates a space on it). Set `OLD_EXT` and `OLD_SERVER` to the extension folder and `server.ts` of an older release to also run the compatibility checks. It is not run in CI because the hosted runners do not provide such a browser.
+
+There is no build step: edit `extension/` and press reload on `chrome://extensions`.
+
+## FAQ
+
+**Does it work with Firefox or Safari?** No. It uses Chromium's `chrome.cookies` API, including partitioned cookies.
+
+**Can I sync with a friend or family member?** Not recommended. Anyone with the code gets all of your logins. This is built for one person's own devices.
+
+**Can I use one server for several people?** Only with separate sync codes (spaces), if the server allows more than one. Spaces do not share anything, but the server operator can see all of them (ciphertext only).
+
+**A site logs me out after syncing.** It probably binds sessions to the device. Add it to the exclusion list in the popup.
+
+**Does it sync my Google login?** No. Google, YouTube and similar are excluded by default and should stay that way.
+
+**Is the server's data safe to back up?** Yes; it is a SQLite file and contains only ciphertext. Without the code it is useless.
+
+**How do I update?** Replace the `extension` folder with the new version and press the reload button on the extension's card in `chrome://extensions`. Restarting the browser is not enough: it keeps running the old background script. Update the server by replacing `server.ts` and restarting it. Check the changelog for breaking changes.
+
+## License
+
+MIT, see [LICENSE](LICENSE). See also [SECURITY.md](SECURITY.md), [PRIVACY.md](PRIVACY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).

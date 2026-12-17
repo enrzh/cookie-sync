@@ -1,0 +1,134 @@
+import { describe, expect, test } from "bun:test";
+import * as L from "../../extension/lib.js";
+
+// Golden vectors produced by v1.0.0. If these change, existing browsers and servers stop understanding each other.
+const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"; // bytes 0..31
+const C = { name: "sid", value: "abc", domain: ".example.com", hostOnly: false, path: "/", secure: true, httpOnly: true, sameSite: "lax", expirationDate: 2000000000 };
+const V1 = {
+  token: "tQ6Rb_bAVZIvVbOWXYv2FNXPBxIPmss_iIw38kCpR54",
+  id: "hPx2PF9SqJa3j7JYoSqUK3xd3BfuJ7laiTahPCJOQ1M",
+  hash: "0BPbPB5NDfP2-GzUSC3MjTYL8CVe58nDbkIoddornJI",
+  sealed: "UdogBlwVDPwfHqnLkSXUIe_hWmnMBWrOn8333mppgEWV3OsKZivb1_4r5_b_YTdR0gIlHZFTsIcM3HCLuHD5ikfQ2k1NBrUo6e64biv4SHNAKMDSMYW9gtsdTGG1cv9_w1gMFi8LuVpT7Cqu7bP3T872xb2_Dd_lx9V6sr4dZcaVjFM5KDoiKrYeG5MqoR8DJA2iDnt-btmR-rQ5DU8GhFl-XCKnlsnyK74S80XNXtr1mrZxdmhWP_mIWVl9",
+};
+
+describe("crypto (compatible with v1.0.0)", () => {
+  test("auth token, record id and value hash are unchanged", async () => {
+    const b = await L.box(KEY);
+    expect(b.token).toBe(V1.token);
+    expect(await b.id(C)).toBe(V1.id);
+    expect(await b.hash(C)).toBe(V1.hash);
+  });
+  test("opens a record sealed by v1.0.0", async () => {
+    const b = await L.box(KEY);
+    expect(await b.open(V1.id, V1.sealed)).toEqual({ c: C });
+  });
+  test("seal/open round trip, fresh IV each time", async () => {
+    const b = await L.box(KEY);
+    const x = await b.seal("id1", { c: C }), y = await b.seal("id1", { c: C });
+    expect(x).not.toBe(y);
+    expect(await b.open("id1", x)).toEqual({ c: C });
+  });
+  test("ciphertext is bound to its id and key", async () => {
+    const b = await L.box(KEY), other = await L.box(L.newKey());
+    const x = await b.seal("id1", { c: C });
+    await expect(b.open("id2", x)).rejects.toThrow();
+    await expect(other.open("id1", x)).rejects.toThrow();
+    const u = L.unb64(x); u[20] ^= 1;
+    await expect(b.open("id1", L.b64(u))).rejects.toThrow();
+  });
+  test("hash ignores expiry, id ignores value", async () => {
+    const b = await L.box(KEY);
+    expect(await b.hash({ ...C, expirationDate: 1 })).toBe(V1.hash);
+    expect(await b.id({ ...C, value: "other" })).toBe(V1.id);
+    expect(await b.hash({ ...C, value: "other" })).not.toBe(V1.hash);
+  });
+  test("keys", async () => {
+    const k = L.newKey();
+    expect(k).toMatch(/^[\w-]{43}$/);
+    expect(L.unb64(k).length).toBe(32);
+    await expect(L.box("AAAA")).rejects.toThrow("Invalid code");
+  });
+});
+
+describe("helpers", () => {
+  test("b64 is url-safe without padding", () => {
+    const u = new Uint8Array([251, 255, 191, 0]);
+    expect(L.b64(u)).toBe("-_-_AA");
+    expect([...L.unb64("-_-_AA")]).toEqual([...u]);
+  });
+  test("site", () => {
+    expect(L.site(".www.example.com")).toBe("example.com");
+    expect(L.site("a.b.example.co.uk")).toBe("example.co.uk");
+    expect(L.site("203.0.113.7")).toBe("203.0.113.7");
+    expect(L.site("localhost")).toBe("localhost");
+  });
+  test("excluded matches the site and its subdomains only", () => {
+    expect(L.excluded(".accounts.google.com", ["google.com"])).toBe(true);
+    expect(L.excluded("google.com", ["google.com"])).toBe(true);
+    expect(L.excluded("notgoogle.com", ["google.com"])).toBe(false);
+  });
+  test("skipName", () => {
+    for (const n of ["_ga", "_ga_XYZ", "cf_clearance", "__cf_bm", "IDE"]) expect(L.skipName(n)).toBe(true);
+    for (const n of ["sid", "session", "IDENTITY"]) expect(L.skipName(n)).toBe(false);
+  });
+  test("pick/ident/setArgs", () => {
+    const p = L.pick({ ...C, storeId: "0", session: false, extra: 1 });
+    expect(p).toEqual(C);
+    expect(L.ident(C)).toBe(JSON.stringify([".example.com", "/", "sid", "", false]));
+    expect(L.setArgs({ ...C, hostOnly: true })).not.toHaveProperty("domain");
+    expect(L.setArgs(C)).toMatchObject({ url: "https://example.com/", domain: ".example.com" });
+    const part = L.pick({ ...C, partitionKey: { topLevelSite: "https://top.test", hasCrossSiteAncestor: true } });
+    expect(L.ident(part)).toBe(JSON.stringify([".example.com", "/", "sid", "https://top.test", true]));
+  });
+  test("unchanged tolerates small expiry drift only", () => {
+    const now = 1_000_000;
+    expect(L.unchanged(undefined, "h", 0)).toBe(false);
+    expect(L.unchanged({ h: "h" }, "h", undefined)).toBe(true);
+    expect(L.unchanged({ h: "h", e: now + 86400 }, "h", now + 86400 + 200, now)).toBe(true);
+    expect(L.unchanged({ h: "h", e: now + 3600 }, "h", now + 7200, now)).toBe(false);
+    expect(L.unchanged({ h: "h" }, "h", now + 10)).toBe(false);
+    expect(L.unchanged({ h: "x" }, "h", 0)).toBe(false);
+  });
+  test("localWins counts HttpOnly cookies", () => {
+    expect(L.localWins([{ httpOnly: true }, { httpOnly: true }], [{ httpOnly: true }])).toBe(true);
+    expect(L.localWins([{ httpOnly: true }], [{ httpOnly: true }])).toBe(false);
+  });
+  test("parseCode", () => {
+    const k = "A".repeat(43);
+    expect(L.parseCode(` https://s.example.com:8443/sync/#${k} `)).toEqual({ server: "https://s.example.com:8443/sync", key: k });
+    expect(() => L.parseCode("https://s.example.com#short")).toThrow();
+    expect(() => L.parseCode("ftp://s.example.com#" + k)).toThrow();
+  });
+  test("normalizeServer", () => {
+    expect(L.normalizeServer(" https://sync.example.com/ ")).toBe("https://sync.example.com");
+    expect(L.normalizeServer("http://198.51.100.2:8092")).toBe("http://198.51.100.2:8092");
+    expect(L.normalizeServer("https://example.com/cookie-sync/")).toBe("https://example.com/cookie-sync");
+    for (const bad of ["", "sync.example.com", "ftp://x.example", "https://u:p@x.example", "https://x.example/#a", "https://x.example/?a=1"])
+      expect(() => L.normalizeServer(bad)).toThrow();
+  });
+  test("cleanSite", () => {
+    expect(L.cleanSite(" https://www.Example.com/login?x ")).toBe("example.com");
+    expect(L.cleanSite(".shop.example.com:8080")).toBe("shop.example.com");
+    expect(L.cleanSite("   ")).toBe("");
+  });
+});
+
+describe("exclusion list", () => {
+  test("defaults plus additions minus removals", () => {
+    expect(L.effectiveExclude()).toEqual(L.DEFAULT_EXCLUDE);
+    const e = L.effectiveExclude(["example.com"], ["google.com"]);
+    expect(e).toContain("example.com");
+    expect(e).not.toContain("google.com");
+  });
+  test("split is the inverse of effective", () => {
+    const list = [...L.DEFAULT_EXCLUDE.filter(x => x !== "paypal.com"), "https://www.Example.com/", "example.com", ""];
+    const { add, off } = L.splitExclude(list);
+    expect(add).toEqual(["example.com"]);
+    expect(off).toEqual(["paypal.com"]);
+    expect(new Set(L.effectiveExclude(add, off))).toEqual(new Set([...L.DEFAULT_EXCLUDE.filter(x => x !== "paypal.com"), "example.com"]));
+  });
+  test("a v1.0.0 stored list migrates without change", () => {
+    const { add, off } = L.splitExclude(L.DEFAULT_EXCLUDE);
+    expect(add).toEqual([]); expect(off).toEqual([]);
+  });
+});

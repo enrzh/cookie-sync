@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.x
+      - run: bun install
+      - run: bun run test:unit
+
+  manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: manifest.json is valid and icons exist
+        run: |
+          python3 - <<'PY'
+          import json, os
+          m = json.load(open("extension/manifest.json"))
+          assert m["manifest_version"] == 3
+          for f in ("background.js", "popup.html"):
+              assert os.path.exists("extension/" + f), f
+          for s in (16, 32, 48, 128):
+              assert os.path.exists(f"extension/icons/icon{s}.png"), s
+          print("ok", m["version"])
+          PY
+
+  # The end-to-end test (bun run test:e2e) is intentionally not run here. It starts two
+  # real Chromium profiles with --load-extension and needs Chrome for Testing or Chromium,
+  # which is not set up on the hosted runners. Run it locally; see README.md.

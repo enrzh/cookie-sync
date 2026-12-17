@@ -1,0 +1,198 @@
+// Two real Chrome profiles, the real extension and server, and a tiny site with real logins.
+// bun test/e2e.ts   (SYNC_SERVER=http://… to test a deployed server)
+// Compatibility with an older release (optional): OLD_EXT=<old extension folder> OLD_SERVER=<old server.ts> bun test/e2e.ts
+// runs the old extension next to this one, swaps old and new server on the same database, and upgrades the old install in place.
+// The old folders are only read (copied to a temp dir).
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
+const root = join(import.meta.dir, ".."), tmp = realpathSync(mkdtempSync("/tmp/cookie-sync-"));
+const bdir = join(homedir(), ".agent-browser/browsers");
+const chrome = process.env.CHROME ?? [...new Bun.Glob("**/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing").scanSync({ cwd: bdir, absolute: true })][0];
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+let fails = 0;
+const check = (name: string, ok: boolean, info: unknown = "") => { if (!ok) fails++; console.log(ok ? "PASS" : "FAIL", name, ok ? "" : JSON.stringify(info)); };
+const until = async (f: () => Promise<boolean>, ms = 12000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await sleep(250); } return false; };
+
+const procs: any[] = [];
+let url = process.env.SYNC_SERVER!;
+const serve = async (file: string, dir: string, port: number) => {
+  const p = Bun.spawn(["bun", file], { env: { ...process.env, DATA_DIR: dir, PORT: String(port), HOST: "127.0.0.1" }, stdout: "ignore", stderr: "inherit" });
+  procs.push(p);
+  await until(() => fetch(`http://127.0.0.1:${port}/alive`).then(r => r.ok, () => false), 5000);
+  return p;
+};
+let mainServer: any;
+if (!url) { mainServer = await serve(join(root, "server/server.ts"), tmp, 18992); url = "http://127.0.0.1:18992"; }
+const sessions = new Set<string>();
+const app = Bun.serve({ port: 18993, fetch(q) {
+  const u = new URL(q.url), sid = /sid=([\w-]+)/.exec(q.headers.get("cookie") ?? "")?.[1];
+  const h: any = { "content-type": "text/html" };
+  if (u.pathname === "/login") { const id = crypto.randomUUID(); sessions.add(id); h["set-cookie"] = `sid=${id}; HttpOnly; Path=/; Max-Age=86400`; return new Response("in", { headers: h }); }
+  if (u.pathname === "/logout") { sessions.delete(sid!); h["set-cookie"] = "sid=; Path=/; Max-Age=0"; return new Response("out", { headers: h }); }
+  if (!sid) h["set-cookie"] = "visitor=1; Path=/; Max-Age=86400";
+  return new Response(sid && sessions.has(sid) ? "IN" : "OUT", { headers: h });
+} });
+
+class Browser {
+  id = 0; cb = new Map<number, any>(); ws!: WebSocket; ext: string; page!: string; tab!: string; proc: any;
+  constructor(public name: string, public port: number, public dir = root + "/extension") {
+    this.ext = [...new Bun.CryptoHasher("sha256").update(dir).digest("hex").slice(0, 32)].map(x => String.fromCharCode(97 + parseInt(x, 16))).join("");
+  }
+  async launch() {
+    this.proc = Bun.spawn([chrome, `--user-data-dir=${tmp}/${this.name}`, `--remote-debugging-port=${this.port}`, `--load-extension=${this.dir}`, "--headless=new",
+      "--no-first-run", "--use-mock-keychain", "--host-resolver-rules=MAP *.test 127.0.0.1", "about:blank"], { stdout: "ignore", stderr: "ignore" });
+    procs.push(this.proc);
+    let v: any; await until(async () => !!(v = await fetch(`http://127.0.0.1:${this.port}/json/version`).then(r => r.json()).catch(() => null)));
+    this.ws = new WebSocket(v.webSocketDebuggerUrl); await new Promise(r => (this.ws.onopen = r));
+    this.ws.onmessage = e => { const m = JSON.parse(e.data as string); if (m.id) { this.cb.get(m.id)?.(m); this.cb.delete(m.id); } };
+    await until(async () => { const t = (await this.cmd("Target.getTargets")).targetInfos.find((t: any) => t.type === "service_worker" && t.url.startsWith(`chrome-extension://${this.ext}/`)); return !!t; }) || console.log("extension worker not seen");
+    this.page = await this.open(`chrome-extension://${this.ext}/popup.html`); this.tab = await this.open("about:blank");
+  }
+  cmd(method: string, params: any = {}, sessionId?: string): Promise<any> { const id = ++this.id; return new Promise((ok, no) => { this.cb.set(id, (m: any) => m.error ? no(new Error(method + ": " + m.error.message)) : ok(m.result)); this.ws.send(JSON.stringify({ id, method, params, sessionId })); }); }
+  async open(u: string) { const { targetId } = await this.cmd("Target.createTarget", { url: u }); await sleep(500); return (await this.cmd("Target.attachToTarget", { targetId, flatten: true })).sessionId; }
+  async js(x: string, s = this.page) { const r = await this.cmd("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true }, s); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; }
+  msg(o: any) { return this.js(`chrome.runtime.sendMessage(${JSON.stringify(o)})`); }
+  async go(u: string) { await this.cmd("Page.navigate", { url: u }, this.tab); await sleep(400); return this.js("document.body.innerText", this.tab); }
+  get(name: string) { return this.js(`chrome.cookies.getAll({partitionKey:{}}).then(l=>l.filter(c=>c.name===${JSON.stringify(name)}))`); }
+  set(o: any) { return this.js(`chrome.cookies.set(${JSON.stringify(o)})`); }
+  async close() { await this.cmd("Browser.close").catch(() => {}); await this.proc.exited; }
+  store(k: string | null = null) { return this.js(`chrome.storage.local.get(${JSON.stringify(k)})`); }
+  badge() { return this.js("chrome.action.getBadgeText({})"); }
+}
+try {
+  const a = new Browser("a", 18994), b = new Browser("b", 18995), S = (n: string) => `http://${n}.test:18993`;
+  await Promise.all([a.launch(), b.launch()]);
+  await a.go(S("one") + "/login"); await a.go(S("two") + "/"); await b.go(S("two") + "/login"); await b.go(S("one") + "/"); await b.go(S("three") + "/login");
+  const bad0 = await a.msg({ do: "create", server: "not a url" }); check("create refuses a bad server address", /server address/.test(bad0.error ?? ""), bad0);
+  const c = await a.msg({ do: "create", server: url + "/" }); check("first browser starts syncing", c.ok?.joined, c.error ?? c);
+  const code = (await a.msg({ do: "code" })).ok;
+  const bad = await b.msg({ do: "join", code: url + "#" + "A".repeat(43) }); check("wrong code is refused", !!bad.error && !(await b.msg({ do: "status" })).ok.configured, bad);
+  const j = await b.msg({ do: "join", code }); check("second browser joins", j.ok?.joined, j.error ?? j);
+  check("A's login works in B", (await b.go(S("one"))) === "IN");
+  check("B's login reaches A, beating A's visitor cookie", await until(async () => (await a.go(S("two"))) === "IN"));
+  check("B keeps its own login", (await b.go(S("two"))) === "IN");
+  check("site only B had reaches A", await until(async () => (await a.go(S("three"))) === "IN"));
+
+  let t = Date.now(); await a.go(S("live") + "/login"); check("live login A→B", await until(async () => (await b.go(S("live"))) === "IN")); console.log("     took ms", Date.now() - t);
+  await b.go(S("back") + "/login"); check("live login B→A", await until(async () => (await a.go(S("back"))) === "IN"));
+  await b.go(S("live") + "/logout"); check("logout in B removes it in A", await until(async () => !(await a.get("sid")).some((c: any) => c.domain === "live.test")));
+
+  const exp = Date.now() / 1000 + 5e6;
+  await a.set({ url: "https://x.sec.test/", name: "__Host-s", value: "ü=;1", secure: true, httpOnly: true, sameSite: "strict", path: "/", expirationDate: exp }).catch(() => {});
+  await a.set({ url: "https://x.sec.test/", name: "__Host-s", value: "v1", secure: true, httpOnly: true, sameSite: "strict", path: "/", expirationDate: exp });
+  await a.set({ url: "https://x.sec.test/", name: "part", value: "p", secure: true, sameSite: "no_restriction", partitionKey: { topLevelSite: "https://top.test" }, expirationDate: exp });
+  await a.set({ url: "https://x.sec.test/", domain: "sec.test", name: "sess", value: "s" });
+  const same = async (n: string) => { const [x] = await a.get(n), [y] = await b.get(n); if (x && y) { delete x.storeId; delete y.storeId; } return !!y && JSON.stringify(x) === JSON.stringify(y); };
+  for (const n of ["__Host-s", "part", "sess"]) check(`attributes identical: ${n}`, await until(() => same(n)), [await a.get(n), await b.get(n)]);
+
+  await a.set({ url: "https://accounts.google.com/", name: "SID", value: "g" }); await a.set({ url: "https://x.sec.test/", name: "cf_clearance", value: "g" }); await sleep(2500);
+  check("excluded site and bot-check cookies stay local", !(await b.get("SID")).length && !(await b.get("cf_clearance")).length);
+
+  const seq = () => a.js("chrome.storage.local.get('seq').then(x=>x.seq)"); await sleep(1500); const s1 = await seq(); await sleep(6000); check("no echo loop when idle", s1 === await seq(), [s1, await seq()]);
+
+  const before = (await b.get("sid")).length; for (let i = 0; i < 4; i++) await a.set({ url: `https://m${i}.test/`, name: "m", value: "1" }); await until(async () => (await b.get("m")).length === 4);
+  await a.js("chrome.cookies.getAll({}).then(l=>Promise.all(l.map(c=>chrome.cookies.remove({url:(c.secure?'https':'http')+'://'+c.domain.replace(/^\\./,'')+c.path,name:c.name}))))"); await sleep(6000);
+  check("clearing all cookies in A does not log B out", (await b.get("sid")).length === before && !(await a.get("sid")).length, [before, (await b.get("sid")).length]);
+  await a.close(); const a2 = new Browser("a", 18996); await a2.launch();
+  check("A gets its logins back after restart", await until(async () => (await a2.go(S("one"))) === "IN"), await a2.msg({ do: "status" }));
+  await b.go(S("offline") + "/login");
+  check("sync still runs after restart", await until(async () => (await a2.go(S("offline"))) === "IN"));
+  // the same through the real popup: disconnect, then join again with the buttons
+  await b.js(`window.confirm=()=>true; document.getElementById("leave").click()`); check("popup: disconnect shows setup", await until(() => b.js(`!document.getElementById("setup").hidden`)));
+  await b.js(`document.getElementById("code").value=${JSON.stringify(code)}; document.getElementById("join").click()`);
+  check("popup: join shows status", await until(() => b.js(`!document.getElementById("main").hidden && /^In sync/.test(document.getElementById("msg").textContent)`)), await b.js("document.getElementById('msg').textContent"));
+  if (process.env.SHOT) { const r = await b.cmd("Page.captureScreenshot", { clip: { x: 0, y: 0, width: 330, height: 330, scale: 2 } }, b.page); await Bun.write(process.env.SHOT, Buffer.from(r.data, "base64")); }
+  const st = (await b.msg({ do: "status" })).ok; check("no errors reported", st.error === "" && st.pending === 0, st);
+  check("popup: status view shows server and synced cookies", await until(() => b.js(`document.getElementById("s-server").textContent === ${JSON.stringify(url)} && +document.getElementById("s-count").textContent > 0 && document.getElementById("s-last").textContent === "just now"`)),
+    await b.js(`document.querySelector("dl").innerText`));
+
+  // pause: nothing comes in while paused, it catches up on resume
+  await b.js(`document.getElementById("pause").click()`);
+  check("popup: pause", await until(async () => (await b.msg({ do: "status" })).ok.paused && (await b.badge()) === "off"));
+  await a2.go(S("paused") + "/login"); await sleep(3000);
+  check("paused browser receives nothing", (await b.go(S("paused"))) === "OUT");
+  await b.js(`document.getElementById("pause").click()`);
+  check("resume catches up", await until(async () => (await b.go(S("paused"))) === "IN") && (await b.badge()) === "");
+
+  // own additions to the never-synced list
+  const ex = await b.msg({ do: "exclude", list: [...st.exclude.filter((x: string) => x !== "paypal.com"), "https://www.Excl.test/path"] });
+  check("exclusion list keeps additions and removals apart", ex.ok?.excludeAdded?.join() === "excl.test" && ex.ok?.excludeRemoved?.join() === "paypal.com", ex);
+  await a2.go(S("excl") + "/login"); await a2.go(S("incl") + "/login");
+  check("site added to the list stays out", await until(async () => (await b.go(S("incl"))) === "IN") && (await b.go(S("excl"))) === "OUT");
+  await b.js(`document.getElementById("defaults").click()`);
+  check("popup: restore built-in sites", await until(async () => { const s = (await b.msg({ do: "status" })).ok; return s.exclude.includes("paypal.com") && s.exclude.includes("excl.test"); }));
+  if (!process.env.SYNC_SERVER) { const raw = (await Promise.all(readdirSync(tmp).filter(f => f.startsWith("sync.db")).map(f => Bun.file(join(tmp, f)).text()))).join(""); check("server data contains no site names or sessions", !/\.test|__Host|sid/.test(raw) && ![...sessions].some(s => raw.includes(s))); }
+  await a2.close(); await b.close();
+
+  if (mainServer) {   // error badge: server gone
+    mainServer.kill(); await mainServer.exited;
+    const b2 = new Browser("b", 18995); await b2.launch();
+    await b2.go(S("down") + "/login");
+    check("unreachable server shows an error and a badge", await until(async () => { const s = (await b2.msg({ do: "status" })).ok; return /reach/.test(s.error) && (await b2.badge()) === "!"; }, 15000), (await b2.msg({ do: "status" })).ok);
+    // a login made while the server was away must survive the next browser start (not be replaced by the older synced one)
+    const sid = async (br: Browser) => (await br.get("sid")).find((c: any) => c.domain === "one.test")?.value;
+    const was = await sid(b2); await b2.go(S("one") + "/login"); const now = await sid(b2); await sleep(1500);
+    await b2.close();
+    mainServer = await serve(join(root, "server/server.ts"), tmp, 18992);
+    const b3 = new Browser("b", 18995); await b3.launch();
+    check("unsent login survives restart and is sent", now !== was && await until(async () => (await b3.msg({ do: "status" })).ok.pending === 0) && (await sid(b3)) === now, [was, now, await sid(b3)]);
+    await b3.close();
+  }
+
+  if (process.env.OLD_EXT && process.env.OLD_SERVER) await compat(S);
+  else console.log("SKIP compatibility with an older release (set OLD_EXT and OLD_SERVER)");
+} catch (e) { fails++; console.error(e); }
+finally { for (const p of procs) p.kill(); app.stop(true); await sleep(800); rmSync(tmp, { recursive: true, force: true }); }
+console.log(fails ? `${fails} FAILED` : "ALL PASSED"); process.exit(fails ? 1 : 0);
+
+async function compat(S: (n: string) => string) {
+  console.log("--- compatibility with the older release");
+  const up = join(tmp, "ext-up"), oldSrv = join(tmp, "old-server.ts"), data = join(tmp, "compat-data"), port = 18997, u = `http://127.0.0.1:${port}`;
+  cpSync(process.env.OLD_EXT!, up, { recursive: true }); cpSync(process.env.OLD_SERVER!, oldSrv);
+  cpSync(join(root, "server/server.ts"), join(tmp, "new-server.ts"));
+  mkdirSync(data);
+  const o = new Browser("old", 18998, up), n = new Browser("new", 18999);
+  await Promise.all([o.launch(), n.launch()]);
+  const oldVer = await o.js("chrome.runtime.getManifest().version");
+  check(`old extension loaded (v${oldVer})`, oldVer !== "1.1.0", oldVer);
+  let srv = await serve(oldSrv, data, port);
+  await o.go(S("c1") + "/login");
+  const c = await o.msg({ do: "create", server: u }); check("old ext + old server: create", c.ok?.joined, c);
+  check("old ext stores its server address", (await o.store("server")).server === u);
+  const code = (await o.msg({ do: "code" })).ok;
+  const j = await n.msg({ do: "join", code }); check("new ext joins through the old server", j.ok?.joined, j);
+  check("old → new (old server)", await until(async () => (await n.go(S("c1"))) === "IN"));
+  await n.go(S("c2") + "/login"); check("new → old (old server)", await until(async () => (await o.go(S("c2"))) === "IN"));
+
+  const swap = async (file: string) => { srv.kill(); await srv.exited; srv = await serve(file, data, port); };
+  await swap(join(tmp, "new-server.ts"));
+  await o.go(S("c3") + "/login"); check("old → new (new server on the old database)", await until(async () => (await n.go(S("c3"))) === "IN", 45000));
+  await n.go(S("c4") + "/login"); check("new → old (new server on the old database)", await until(async () => (await o.go(S("c4"))) === "IN", 45000));
+  await swap(oldSrv);
+  await o.go(S("c5") + "/login"); check("old → new (back on the old server)", await until(async () => (await n.go(S("c5"))) === "IN", 45000));
+  await n.go(S("c6") + "/login"); check("new → old (back on the old server)", await until(async () => (await o.go(S("c6"))) === "IN", 45000));
+  await swap(join(tmp, "new-server.ts"));
+  await n.go(S("c2") + "/logout"); check("logout new → old", await until(async () => !(await o.get("sid")).some((c: any) => c.domain === "c2.test"), 45000));
+
+  // in-place upgrade of the old install, with a customised never-synced list
+  const list = (await o.msg({ do: "status" })).ok.exclude.filter((x: string) => x !== "paypal.com").concat("custom.test");
+  await o.msg({ do: "exclude", list });
+  const before = await o.store();
+  await o.close();
+  rmSync(up, { recursive: true, force: true }); cpSync(join(root, "extension"), up, { recursive: true });
+  // Chrome would keep running its cached copy of the old worker script (the Reload button in chrome://extensions
+  // refreshes it); drop that cache. Extension storage (chrome.storage.local) is left exactly as v1.0.0 wrote it.
+  rmSync(join(tmp, "old/Default/Service Worker"), { recursive: true, force: true });
+  const o2 = new Browser("old", 19000, up); await o2.launch();
+  const v = await o2.js("chrome.runtime.getManifest().version");
+  check("the 1.1.0 worker runs", await until(async () => "excludeAdded" in ((await o2.msg({ do: "status" })).ok ?? {}), 15000));
+  const st = (await o2.msg({ do: "status" })).ok;
+  check("upgraded in place to 1.1.0, still configured with the same server", v === "1.1.0" && st.configured && st.joined && st.server === u && before.server === u, { v, st });
+  check("upgrade keeps the customised list", st.excludeAdded?.join() === "custom.test" && st.excludeRemoved?.join() === "paypal.com" && st.exclude.length === list.length, st);
+  check("upgrade keeps sync state (seq, known)", st.count >= Object.values(before.known).filter((k: any) => k.h !== "x").length && (await o2.store("seq")).seq >= before.seq);
+  await o2.go(S("c7") + "/login"); check("upgraded → new", await until(async () => (await n.go(S("c7"))) === "IN", 45000));
+  await n.go(S("c8") + "/login"); check("new → upgraded", await until(async () => (await o2.go(S("c8"))) === "IN", 45000));
+  const e = [(await o2.msg({ do: "status" })).ok, (await n.msg({ do: "status" })).ok]; check("no errors after compatibility run", e.every(s => !s.error), e);
+  await o2.close(); await n.close(); srv.kill();
+}

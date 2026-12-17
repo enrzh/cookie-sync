@@ -1,0 +1,30 @@
+# Cookie Sync server. Configure with environment variables or a .env file next to this file:
+#   BIND_ADDR   host address to publish on (default 127.0.0.1 = this machine only;
+#               set it to a VPN/LAN address, or put a TLS reverse proxy in front)
+#   HOST_PORT   host port (default 8092)
+#   MAX_SPACES  number of sync codes the server accepts (default 1: only the first browser's code)
+#   SYNC_UID / SYNC_GID  owner of ./data (default 1000:1000)
+services:
+  cookie-sync:
+    image: oven/bun:1.4.0
+    container_name: cookie-sync
+    restart: unless-stopped
+    user: "${SYNC_UID:-1000}:${SYNC_GID:-1000}"
+    command: ["bun", "/app/server.ts"]
+    environment:
+      MAX_SPACES: "${MAX_SPACES:-1}"
+      PORT: "8080"
+    volumes:
+      - ./server.ts:/app/server.ts:ro
+      - ./data:/data
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${HOST_PORT:-8092}:8080"
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8080/alive').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 60s
+      timeout: 10s

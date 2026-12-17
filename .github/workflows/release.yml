@@ -1,0 +1,29 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches manifest.json
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          ver="$(python3 -c 'import json;print(json.load(open("extension/manifest.json"))["version"])')"
+          if [ "$tag" != "$ver" ]; then echo "tag $tag != manifest version $ver"; exit 1; fi
+      - name: Zip the extension
+        run: |
+          cd extension
+          zip -r "../cookie-sync-extension-${GITHUB_REF_NAME}.zip" . -x "*.DS_Store" "icons/icon.svg"
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "cookie-sync-extension-${GITHUB_REF_NAME}.zip" \
+            --title "$GITHUB_REF_NAME" --generate-notes

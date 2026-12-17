@@ -1,0 +1,19 @@
+node_modules/
+*.zip
+data/
+*.db
+*.db-*
+*.db*
+*.sqlite*
+.env
+.env.*
+!.env.example
+!server/.env.example
+.DS_Store
+*.log
+# temporary browser profiles and screenshots from the e2e test
+cookie-sync-*/
+*.png.tmp
+shot*.png
+.idea/
+.vscode/
