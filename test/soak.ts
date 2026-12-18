@@ -353,8 +353,11 @@ async function verify() {
   check("no errors while the server was reachable", !runErrors.length, runErrors);
   check("test harness: at most a few browser-automation hiccups", harness.length <= 3, harness);
   if (refused.length) log(`${refused.length} writes refused by the browser itself, e.g.`, JSON.stringify(refused.slice(0, 3)));
-  const notes = members.map((x, i) => [x.name, st[i].note, x.massCleared.size > 0] as const);
-  check("a mass-clear note only where cookies of many sites were cleared", notes.every(([, n, m]) => !!n === m), notes);
+  // cleared while the server was down: back online after more than 2 minutes, the others' copies of sites they changed
+  // meanwhile are taken (README: coming back online), which can restore the cleared cookies before the guard sees them
+  const quiet = (x: any) => [...x.massCleared.values()].some((at: number) => outage.some(([p, q]) => at >= p && at <= q));
+  const notes = members.map((x, i) => [x.name, st[i].note, x.massCleared.size > 0, quiet(x)] as const);
+  check("a mass-clear note only where cookies of many sites were cleared", notes.every(([, n, m, q]) => !!n === m || (m && q)), notes);
 
   // echo loop: when idle, nobody writes
   const s1 = (await api({ since: Number.MAX_SAFE_INTEGER })).seq; await sleep(15_000); const s2 = (await api({ since: Number.MAX_SAFE_INTEGER })).seq;
