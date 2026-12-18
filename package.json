@@ -8,6 +8,7 @@
   "scripts": {
     "test:unit": "bun test test/unit",
     "test:e2e": "bun test/e2e.ts",
+    "test:soak": "bun test/soak.ts",
     "test": "bun run test:unit && bun run test:e2e",
     "build:firefox": "bun scripts/build-firefox.ts",
     "server": "DATA_DIR=${DATA_DIR:-./server/data} bun server/server.ts"
