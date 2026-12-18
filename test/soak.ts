@@ -221,7 +221,7 @@ async function soak() {
   const late = mk("late", "chrome", EXT);
   const dur = MINUTES * 60_000, gap = dur / OPS;
   const events: [number, string][] = ([[0.10, "pause"], [0.18, "resume"], [0.15, "exclude"], [0.40, "unexclude"], [0.25, "restart"], [0.30, "offline"],
-    [0.45, "late"], [0.55, "server-restart"], [0.62, "mass-clear"], [0.70, "restart-firefox"], [0.78, "race-burst"], [0.85, "bulk-delete"]] as [number, string][]);
+    [0.45, "late"], [0.22, "server-restart"], [0.62, "mass-clear"], [0.70, "restart-firefox"], [0.78, "race-burst"], [0.85, "bulk-delete"]] as [number, string][]);
   if (MINUTES >= 8) events.push([0.5, "server-outage"]);
   events.sort((x, y) => x[0] - y[0]);
   let pausedBr: Br | null = null, exclBr: Br | null = null, exclSite = "";
@@ -251,7 +251,7 @@ async function soak() {
         const x = pickOne(members().filter(x => !x.paused)); x.offline = true; x.plug.down(); log(`offline ${x.name} for 130 s`);
         bg.push(sleep(130_000).then(() => { x.plug.up(); x.offline = false; x.online = Date.now(); log(`online ${x.name}`); }));
       }
-      if (ev === "server-restart") { log("server restart"); const t = Date.now(); await serverDown(); await sleep(1500); await serverUp(); outage.push([t, Date.now()]); }
+      if (ev === "server-restart" && srv) { log("server restart"); const t = Date.now(); await serverDown(); await sleep(1500); await serverUp(); outage.push([t, Date.now()]); }
       if (ev === "server-outage") {
         log("server down for 130 s"); const t = Date.now(); await serverDown();
         bg.push(sleep(130_000).then(async () => { await serverUp(); outage.push([t, Date.now()]); log("server up"); }));
@@ -439,6 +439,13 @@ async function bulk() {
   const ok2 = await until(async () => (await b.b.get("live")).length === 1, 60_000); const lat = Date.now() - t;
   check("a change still arrives quickly with a big state", ok1 && ok2 && lat < 10_000, lat); log(`latency ${lat} ms`);
 
+  // a browser start with that many synced cookies: how long until a change gets through again
+  t = Date.now(); await restart(b);
+  await b.b.msg({ do: "status" }); const tr = Date.now();
+  await a.b.set({ url: "http://live.bulk.test/", name: "live", value: "r", expirationDate: exp });
+  const ok5 = await until(async () => (await b.b.get("live"))[0]?.value === "r", 120_000);
+  log(`restart of b: change arrived ${Date.now() - tr} ms after the restart (relaunch took ${tr - t} ms)`);
+  check("after a browser start with many cookies, a change arrives in time", ok5 && Date.now() - tr < 20_000, Date.now() - tr);
   // months of churn: records of cookies long gone (deletions) pile up; every browser keeps one entry per record
   const B = await box(), recs: any[] = [];
   for (let i = 0; i < TOMBS; i++) { const d = { name: "gone" + i, value: "", domain: `t${i % 500}.old.test`, hostOnly: true, path: "/", secure: false, httpOnly: false, sameSite: "lax" }; const id = await B.id(d); recs.push({ id, t: Date.now() - 1e9, data: await B.seal(id, { c: null, d }) }); }
