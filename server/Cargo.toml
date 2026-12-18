@@ -1,0 +1,24 @@
+[package]
+name = "cookie-sync-server"
+version = "1.2.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Sync server for Cookie Sync: stores opaque, end-to-end encrypted records in SQLite."
+license = "MIT"
+publish = false
+
+[dependencies]
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+sha2 = "0.11.3"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["io-util", "rt-multi-thread", "net", "time", "macros"] }
