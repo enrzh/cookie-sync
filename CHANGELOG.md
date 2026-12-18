@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- The sync server is now written in Rust (`server/`, built with `cargo build --release`) instead of TypeScript for Bun. It is a drop-in replacement: same HTTP API, status codes, error messages, limits and long-poll timing, same settings (`DATA_DIR`, `PORT`, `HOST`, `MAX_SPACES`, `MAX_ROWS`), and the same `sync.db`. Point it at the data directory of the Bun server and it continues where that one stopped; the Bun server of 1.2.0 also opens a database the new server wrote. Extensions 1.0.0, 1.1.0 and 1.2.0 work with it unchanged.
+- Docker Compose builds a small image from `server/Dockerfile` (static binary on a distroless base, non-root) instead of running `server.ts` in the Bun image. The health check uses `cookie-sync-server --health`, so the image needs no Bun or shell. The compose hardening is unchanged.
+- Releases include static Linux server binaries for x86_64 and arm64 (musl) next to the extension zips, with SHA-256 checksums.
+- The server exits cleanly on SIGTERM (`docker stop` no longer waits for the kill timeout).
+- `server/server.ts` is removed. The server tests now run against the Rust server; `SERVER_TS=<server.ts>` runs the same tests against the old Bun server, and the compatibility mode of the end-to-end test (`OLD_EXT`, `OLD_SERVER`) still swaps the old Bun server and the new server on one database.
+- CI runs `cargo fmt`, `cargo clippy`, `cargo test`, builds the Docker image and starts it with the compose hardening.
+
 ## 1.2.0
 
 - Firefox support (desktop, version 140 or later). The same sources run in Chrome and Firefox; `bun run build:firefox` writes the Firefox version (only `manifest.json` differs) to `dist/firefox`, and releases include it as a zip. A Chrome browser and a Firefox browser that share a sync code keep each other signed in, both ways.

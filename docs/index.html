@@ -120,7 +120,7 @@ footer span{margin-right:auto}
     <div class="grid two">
       <div class="card"><h3>Sensitive sites stay out</h3><p>Google, Apple, PayPal and a list of banks are never synced by default. Add your own sites in the popup, or exclude the current tab with one click.</p></div>
       <div class="card"><h3>Clearing data stays local</h3><p>Wiping cookies in one browser does not sign you out everywhere. A normal sign-out of one site does.</p></div>
-      <div class="card"><h3>You hold the data</h3><p>The server is one file (Bun and SQLite) that runs in Docker on a home server, NAS or VPS. Back it up or delete it whenever you like.</p></div>
+      <div class="card"><h3>You hold the data</h3><p>The server is one small program (Rust and SQLite) that runs in Docker or on its own on a home server, NAS or VPS. Its data is one file: back it up or delete it whenever you like.</p></div>
       <div class="card"><h3>Pause any time</h3><p>A pause switch, a status view with the last sync and errors, and a toolbar badge when something needs attention.</p></div>
     </div>
   </section>
@@ -142,7 +142,7 @@ footer span{margin-right:auto}
 <pre><code>git clone https://github.com/enrzh/cookie-sync
 cd cookie-sync/server
 cp .env.example .env    # set BIND_ADDR to your VPN address
-docker compose up -d</code></pre></li>
+docker compose up -d --build</code></pre></li>
       <li><b>Install the extension.</b> Download the zip from the <a href="https://github.com/enrzh/cookie-sync/releases/latest">latest release</a> and unpack it. In Chrome, open <code>chrome://extensions</code>, turn on Developer mode and choose <b>Load unpacked</b>. In Firefox, use the Firefox zip: open <code>about:debugging</code>, choose <b>This Firefox</b>, then <b>Load Temporary Add-on</b> and pick the Firefox zip.</li>
       <li><b>Start syncing in one browser.</b> Open Cookie Sync, enter your server address, press <b>Start syncing</b>, then <b>Copy sync code</b>.</li>
       <li><b>Join from every other browser.</b> Paste the code and press <b>Join</b>.</li>
