@@ -383,6 +383,20 @@ async function sync() {
   plug.down(); await b.msg({ do: "pause", on: false }); await sleep(2000); plug.up();
   check("sync: resumed while the server was unreachable, the change is shared once it is back", await both("rd", "b-paused", 60000), [await val(a, "rd"), await val(b, "rd")]);
 
+  // a change this browser refuses (here: longer than any browser takes): the older cookie it keeps must not later look
+  // like a change made here and be sent back to everyone (it was, on the next resume or browser start)
+  await set(a, "rf.test", "rf", "old");
+  check("sync: cookies for the refusal test arrive", await both("rf", "old"));
+  const SB = await L.box(L.parseCode(code).key), rf = L.pick((await a.get("rf"))[0]), rid = await SB.id(rf);
+  const big = { ...rf, value: "B".repeat(5000) };
+  const srvApi = async (body: any) => (await fetch(`http://127.0.0.1:${port}/v1/sync`, { method: "POST", body: JSON.stringify(body), headers: { authorization: "Bearer " + SB.token, "content-type": "application/json" } })).json() as any;
+  await srvApi({ since: Number.MAX_SAFE_INTEGER, changes: [{ id: rid, t: Date.now(), data: await SB.seal(rid, { c: big }) }] });
+  await sleep(4000);
+  await b.msg({ do: "pause", on: true }); await sleep(500); await b.msg({ do: "pause", on: false }); await sleep(4000);
+  const rows = (await srvApi({ since: 0 })).changes as any[], mine = rows.find(x => x.id === rid);
+  const now = mine && (await SB.open(rid, mine.data)).c?.value;
+  check("sync: a change the browser refused is not undone by it later", now?.length === 5000, now?.slice(0, 10));
+
   // a browser that visited many sites signed out (two anonymous HttpOnly cookies each, against one for the login)
   // joins: it must not sign the others out of all of them
   const js = Array.from({ length: 6 }, (_, i) => S(`jn${i}`));
