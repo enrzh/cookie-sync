@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.2
+
+Fixes from a randomized stress test (three browsers, Chrome and Firefox, restarts, outages, clock skew); each has an end-to-end test.
+
+- Fixed: a synced logout could delete every cookie of the same name on that site (parent domain, other paths) and share that as further logouts.
+- Fixed: joining could sign the other browsers out of many sites when this browser had visited them signed out. With 5 or more such sites, both sets are kept and the popup says so.
+- Fixed: after more than 2 minutes offline, a browser's own changes on the same sites could leave it permanently different from the others.
+- Fixed: with a clock behind the others, a browser's later change could be dropped by the server.
+- Fixed: resuming after a pause replaced cookies changed during the pause with older synced copies; a cookie deleted while paused comes back.
+- Fixed: resuming or taking a site back into sync while the server was unreachable never compared again until the next browser start.
+- Fixed: sign-outs on 5 or more sites made one after another (also offline) were taken for "clear browsing data" and never shared. Only deletions that come in together count as a clean-up now.
+- Fixed: a change that had already expired when it arrived left the older cookie in place.
+- Fixed: a cookie the browser refused was later sent back to everyone in its older version.
+- Fixed: every browser start rewrote all synced cookies (slow with thousands).
+- Server: when the space is full (MAX_ROWS), it says how many new records it refused, and the popup shows a note. Older extensions ignore this.
+- New: `bun run test:soak`, a randomized multi-browser stress test (`SEED`, `OPS`, `MINUTES`).
+
 ## 1.3.1
 
 - Fixed: after the sync server restarted, a browser could keep sending but stop receiving until the next alarm, and in one case observed live until the extension was reloaded. Receiving now starts again 5 seconds after a failed request and right after any successful send, and a receiving request that makes no progress for 90 seconds is replaced by a fresh one.
