@@ -1,12 +1,14 @@
 // Real Chrome profiles, a real Firefox, the real extension and server, and a tiny site with real logins.
 // bun test/e2e.ts   (SYNC_SERVER=http://… to test a deployed server; FIREFOX=<binary> to pick a Firefox, FIREFOX=none to skip it)
+// The server is the Rust server in server/ (built with cargo, or SERVER_BIN=<binary>).
 // Compatibility with an older release (optional): OLD_EXT=<old extension folder> OLD_SERVER=<old server.ts> bun test/e2e.ts
-// runs the old extension next to this one, swaps old and new server on the same database, and upgrades the old install in place.
-// The old folders are only read (copied to a temp dir).
+// runs the old extension next to this one, swaps the old Bun server and the new server on the same database, and upgrades
+// the old install in place. The old folders are only read (copied to a temp dir).
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import * as L from "../extension/lib.js";
+import { serverCmd } from "./server-cmd";
 const root = join(import.meta.dir, ".."), tmp = realpathSync(mkdtempSync("/tmp/cookie-sync-"));
 const bdir = join(homedir(), ".agent-browser/browsers");
 const chrome = process.env.CHROME ?? [...new Bun.Glob("**/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing").scanSync({ cwd: bdir, absolute: true })][0];
@@ -20,14 +22,15 @@ const until = async (f: () => Promise<boolean>, ms = 12000) => { const t = Date.
 
 const procs: any[] = [];
 let url = process.env.SYNC_SERVER!;
-const serve = async (file: string, dir: string, port: number) => {
-  const p = Bun.spawn(["bun", file], { env: { ...process.env, DATA_DIR: dir, PORT: String(port), HOST: "127.0.0.1" }, stdout: "ignore", stderr: "inherit" });
+const SERVER = serverCmd();
+const serve = async (cmd: string[], dir: string, port: number) => {
+  const p = Bun.spawn(cmd, { env: { ...process.env, DATA_DIR: dir, PORT: String(port), HOST: "127.0.0.1" }, stdout: "ignore", stderr: "inherit" });
   procs.push(p);
   await until(() => fetch(`http://127.0.0.1:${port}/alive`).then(r => r.ok, () => false), 5000);
   return p;
 };
 let mainServer: any;
-if (!url) { mainServer = await serve(join(root, "server/server.ts"), tmp, 18992); url = "http://127.0.0.1:18992"; }
+if (!url) { mainServer = await serve(SERVER, tmp, 18992); url = "http://127.0.0.1:18992"; }
 const sessions = new Set<string>();
 const app = Bun.serve({ port: 18993, hostname: "127.0.0.1", fetch(q) {
   const u = new URL(q.url), sid = /sid=([\w-]+)/.exec(q.headers.get("cookie") ?? "")?.[1];
@@ -229,7 +232,7 @@ async function chromeOnly() {
     const sid = async (br: Browser) => (await br.get("sid")).find((c: any) => c.domain === "one.test")?.value;
     const was = await sid(b2); await b2.go(S("one") + "/login"); const now = await sid(b2); await sleep(1500);
     await b2.close();
-    mainServer = await serve(join(root, "server/server.ts"), tmp, 18992);
+    mainServer = await serve(SERVER, tmp, 18992);
     const b3 = new Browser("b", 18995); await b3.launch();
     check("unsent login survives restart and is sent", now !== was && await until(async () => (await b3.msg({ do: "status" })).ok.pending === 0) && (await sid(b3)) === now, [was, now, await sid(b3)]);
     await b3.close();
@@ -240,13 +243,12 @@ async function compat(S: (n: string) => string) {
   console.log("--- compatibility with the older release");
   const up = join(tmp, "ext-up"), oldSrv = join(tmp, "old-server.ts"), data = join(tmp, "compat-data"), port = 18997, u = `http://127.0.0.1:${port}`;
   cpSync(process.env.OLD_EXT!, up, { recursive: true }); cpSync(process.env.OLD_SERVER!, oldSrv);
-  cpSync(join(root, "server/server.ts"), join(tmp, "new-server.ts"));
   mkdirSync(data);
   const o = new Browser("old", 18998, up), n = new Browser("new", 18999);
   await Promise.all([o.launch(), n.launch()]);
   const oldVer = await o.js("chrome.runtime.getManifest().version");
   check(`old extension loaded (v${oldVer})`, oldVer !== VERSION, oldVer);
-  let srv = await serve(oldSrv, data, port);
+  let srv = await serve(serverCmd(oldSrv), data, port);
   await o.go(S("c1") + "/login");
   const c = await o.msg({ do: "create", server: u }); check("old ext + old server: create", c.ok?.joined, c);
   check("old ext stores its server address", (await o.store("server")).server === u);
@@ -255,11 +257,11 @@ async function compat(S: (n: string) => string) {
   check("old → new (old server)", await until(async () => (await n.go(S("c1"))) === "IN"));
   await n.go(S("c2") + "/login"); check("new → old (old server)", await until(async () => (await o.go(S("c2"))) === "IN"));
 
-  const swap = async (file: string) => { srv.kill(); await srv.exited; srv = await serve(file, data, port); };
-  await swap(join(tmp, "new-server.ts"));
+  const swap = async (cmd: string[]) => { srv.kill(); await srv.exited; srv = await serve(cmd, data, port); };
+  await swap(SERVER);
   await o.go(S("c3") + "/login"); check("old → new (new server on the old database)", await until(async () => (await n.go(S("c3"))) === "IN", 45000));
   await n.go(S("c4") + "/login"); check("new → old (new server on the old database)", await until(async () => (await o.go(S("c4"))) === "IN", 45000));
-  await swap(oldSrv);
+  await swap(serverCmd(oldSrv));
   await o.go(S("c5") + "/login"); check("old → new (back on the old server)", await until(async () => (await n.go(S("c5"))) === "IN", 45000));
   await n.go(S("c6") + "/login"); check("new → old (back on the old server)", await until(async () => (await o.go(S("c6"))) === "IN", 45000));
   if (firefoxBin) {   // Firefox joins the old extension's space on the old server
@@ -280,7 +282,7 @@ async function compat(S: (n: string) => string) {
     check("old Chrome reads Firefox's records without errors and moves on", !so.error && !sf.error && (await o.store("seq")).seq > seq0, { so, sf });
     await f.close();
   } else console.log("SKIP Firefox with the older release (Firefox not installed)");
-  await swap(join(tmp, "new-server.ts"));
+  await swap(SERVER);
   await n.go(S("c2") + "/logout"); check("logout new → old", await until(async () => !(await o.get("sid")).some((c: any) => c.domain === "c2.test"), 45000));
 
   // in-place upgrade of the old install, with a customised never-synced list
@@ -311,7 +313,7 @@ async function compat(S: (n: string) => string) {
 async function firefox(S: (n: string) => string) {
   console.log("--- Chrome and Firefox");
   const data = join(tmp, "ff-data"), port = 18990, u = `http://127.0.0.1:${port}`; mkdirSync(data);
-  const srv = await serve(join(root, "server/server.ts"), data, port);
+  const srv = await serve(SERVER, data, port);
   const c = new Browser("cx", 19001), f = new Firefox("fx", 19002, buildFirefox());
   await Promise.all([c.launch(), f.launch()]);
   const ad = await f.addon();
