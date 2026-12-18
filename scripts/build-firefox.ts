@@ -1,7 +1,7 @@
 // Builds the Firefox version of the extension from the same sources as the Chrome one.
 //   bun scripts/build-firefox.ts [out-dir] [--zip file.zip]
-// Only manifest.json differs. Chrome reports a manifest error for `background.scripts` in Manifest V3, and Firefox
-// warns about Chrome-only keys, so `extension/manifest.json` stays as Chrome needs it and this writes Firefox's.
+// Only manifest.json differs. Chrome lists "'background.scripts' requires manifest version of 2 or lower." as an error on
+// the extension card when that key is present, so `extension/manifest.json` stays as Chrome needs it and this writes Firefox's.
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 

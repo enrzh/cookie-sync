@@ -14,7 +14,7 @@ const FPI = "First-party isolation is on in this Firefox (privacy.firstparty.iso
 // Storage keys of v1.0.0 keep their meaning; v1.1.0 only adds excludeAdd, excludeOff and errorAt; v1.2.0 adds none.
 // There is no default server: a configured install always has `server` stored, since every save() writes all of S.
 let S, B, gen = 0;   // gen changes on connect/leave, so a long poll of an old session is dropped
-let access = true, accessMsg = "";  // host permission for all sites; Firefox lets the user take it away (Chrome too, as "site access")
+let access = true, accessMsg = "";  // Firefox: host permission for all sites, which the user can take away
 const ready = (async () => {
   const stored = await chrome.storage.local.get(null);
   S = { server: "", key: "", paused: false, exclude: DEFAULT_EXCLUDE, seq: 0, known: {}, pending: {},
@@ -39,9 +39,11 @@ const wanted = c => !skipName(c.name) && !excluded(c.domain, S.exclude) && !(FIR
 const alive = c => !c.expirationDate || c.expirationDate > Date.now() / 1000;
 // Firefox: only the default store; firstPartyDomain null asks for all, so first-party isolation shows as an error, not as "no cookies".
 const allCookies = async () => (await chrome.cookies.getAll(FIREFOX ? { firstPartyDomain: null } : { partitionKey: {} })).filter(wanted).map(pick);
+// Chrome keeps the behaviour of 1.1.0: with site access limited to some sites, those sites still sync.
 async function accessError() {
+  if (!FIREFOX) return "";
   if (!(await chrome.permissions.contains(ALL))) return NO_ACCESS;
-  if (FIREFOX && await chrome.cookies.getAll({ domain: "fpi-check.invalid" }).then(() => false, () => true)) return FPI;
+  if (await chrome.cookies.getAll({ domain: "fpi-check.invalid" }).then(() => false, () => true)) return FPI;
   return "";
 }
 // Without access the cookie calls quietly do nothing, so sync stops and says why; when access comes back, catch up.

@@ -44,7 +44,7 @@ Never synced:
 - Anything that is not a cookie: localStorage, IndexedDB, service workers, tokens kept in page storage. Sites that keep your login there will not follow you.
 - Incognito and private windows (the extension is not allowed in them).
 - In Firefox: cookies of container tabs, partitioned cookies (Firefox's Total Cookie Protection keeps every third-party cookie in a partition per site; Chrome has no counterpart) and cookies isolated by first-party isolation. Only Firefox's default cookie store is synced. Chrome's partitioned cookies are still synced between Chromium browsers; Firefox leaves them out.
-- Sites on the exclusion list. The default list covers Google and YouTube, Mozilla (`firefox.com`, `mozilla.org`, `mozilla.com`, where Mozilla accounts live), Apple and iCloud, PayPal, a number of German banks and brokers, and `localhost` and `127.0.0.1`. Google binds sessions to the device and manages Chrome's own sign-in, so copying them tends to sign you out everywhere; a Mozilla account does the same for Firefox Sync. You can edit the list in the popup. See `DEFAULT_EXCLUDE` in `extension/lib.js` for the exact default.
+- Sites on the exclusion list. The default list covers Google and YouTube, Mozilla (`firefox.com`, `mozilla.org`, `mozilla.com`, where Mozilla accounts live), Apple and iCloud, PayPal, a number of German banks and brokers, and `localhost` and `127.0.0.1`. Google binds sessions to the device and manages Chrome's own sign-in, so copying them tends to sign you out everywhere; Mozilla accounts are what Firefox signs in to for Firefox Sync, and are left out for the same reason. This also means logins on other `mozilla.org` sites (MDN, Bugzilla, add-ons) are not synced unless you remove the entry. You can edit the list in the popup. See `DEFAULT_EXCLUDE` in `extension/lib.js` for the exact default.
 - Tracking cookies and bot-check cookies that only work for the browser that earned them (for example `_ga`, `_fbp`, `cf_clearance`, `__cf_bm`, `datadome`). The pattern is `SKIP` in `extension/lib.js`.
 
 ## Behaviour you should know about
@@ -104,27 +104,28 @@ There is no Chrome Web Store listing. Chrome may show a "disable developer mode 
 
 ### Install in Firefox
 
-Firefox needs its own copy of the extension: the files are the same, only `manifest.json` differs (Firefox runs the background script as an event page, and needs an add-on id). Take `cookie-sync-firefox-<version>.zip` from the latest release, or build it from this repository with `bun run build:firefox` (writes `dist/firefox`).
+Firefox gets its own package: the files are the same, only `manifest.json` differs (Firefox runs the background script as an event page and needs a fixed add-on id; Chrome reports an error for Firefox's background key, so one manifest can't serve both). Take `cookie-sync-firefox-<version>.zip` from the latest release, or build it from this repository with `bun run build:firefox` (writes `dist/firefox`).
 
 The release package is not signed by Mozilla. Release and Beta versions of Firefox only install signed add-ons, so there:
 
-1. Unpack the zip.
-2. Open `about:debugging#/runtime/this-firefox`, press **Load Temporary Add-on…** and choose `manifest.json` in the unpacked folder.
+1. Open `about:debugging`, click **This Firefox**, then **Load Temporary Add-on**.
+2. Choose the zip (or `manifest.json` in an unpacked copy).
 
-A temporary add-on is removed when Firefox quits. After each restart you load it again the same way. Its settings and sync code survive this (they are kept for the add-on id), so it carries on syncing; in between, while it is not loaded, nothing is synced.
+A temporary add-on is removed when Firefox quits, and you load it again the same way after each restart. Tested with Firefox 162: its settings and sync code survive a restart and reload, so it carries on syncing without joining again; while it is not loaded, nothing is synced. Pressing **Remove** in `about:debugging` is different: treat that as uninstalling, and expect to join again.
 
 To keep it installed permanently you have two options:
 
-- **Sign it yourself as an unlisted add-on.** Upload the zip on [addons.mozilla.org](https://addons.mozilla.org/developers/) (a free developer account) and choose "On your own" (self-distribution). Unlisted add-ons are checked automatically and signed, and are not shown on the site. Install the signed `.xpi` you get back. The add-on id is fixed in the manifest (`cookie-sync@enrzh.github.io`); if you sign your own build, change it to an id of your own first.
+- **Sign it yourself as an unlisted add-on.** Upload the zip on [addons.mozilla.org](https://addons.mozilla.org/developers/) (free developer account) and choose **On your own** (self-distribution). It goes through automated validation, is signed (this can take up to 24 hours) and is not listed on the site; you then download the signed file from the version's page in My Add-ons and install it. AMO only signs an add-on id for the account that first used it, so if `cookie-sync@enrzh.github.io` (set in `scripts/build-firefox.ts`) is taken, use an id of your own.
 - **Use Firefox Developer Edition, Nightly or ESR** and set `xpinstall.signatures.required` to `false` in `about:config`. Then you can install the zip permanently (`about:addons`, gear menu, **Install Add-on From File…**). Release and Beta Firefox ignore that setting.
 
-Cookie Sync needs access to all websites to read and write cookies; current Firefox grants it when the add-on is installed or loaded. If you take that access away later (in `about:addons` under the add-on's permissions, or in the extensions menu), sync stops and the popup shows an **Allow access** button.
+Cookie Sync needs access to all websites to read and write cookies. Firefox 162 granted it when the add-on was loaded; if your Firefox does not, or if you take it away later (in `about:addons`, on the add-on's Permissions tab), sync stops and the popup shows an **Allow access** button.
 
 Firefox limits:
 
 - Only the default cookie store is synced: not container tabs, not private windows (the add-on is not allowed there).
 - With first-party isolation turned on (`privacy.firstparty.isolate`, used by some hardening setups), cookies can't be synced; the popup says so.
 - Partitioned cookies are not synced, in either direction (see above).
+- Disconnect in the popup asks for a second press instead of a confirmation dialog.
 
 ## Run the server
 

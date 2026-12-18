@@ -43,7 +43,16 @@ on("save", async () => { $("exclude").blur(); show(await send("exclude", { list:
 on("defaults", async () => show(await send("exclude", { list: [...new Set([...v.exclude, ...DEFAULT_EXCLUDE])] })));
 on("here", async () => show(await send("exclude", { list: [...v.exclude, here] })));
 on("dismiss", async () => show(await send("dismiss")));
-on("leave", async () => { if (confirm("Stop syncing in this browser? Its logins stay as they are.")) show(await send("leave")); });
+// Firefox may not show confirm() in a toolbar popup, so there the button asks for a second press instead.
+const FIREFOX = location.protocol === "moz-extension:";
+let armed = 0;
+on("leave", async () => {
+  if (FIREFOX && Date.now() - armed > 5000) {
+    armed = Date.now(); $("leave").textContent = "Press again to disconnect (logins stay as they are)";
+    return setTimeout(() => { $("leave").textContent = "Disconnect this browser"; }, 5000);
+  }
+  if (FIREFOX || confirm("Stop syncing in this browser? Its logins stay as they are.")) { armed = 0; show(await send("leave")); }
+});
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 try { const u = new URL(tab.url); if (/^http/.test(u.protocol)) here = site(u.hostname); } catch {}
 const refresh = () => send("status").then(show, e => say(e.message, true));

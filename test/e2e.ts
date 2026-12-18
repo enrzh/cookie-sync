@@ -392,6 +392,16 @@ async function firefox(S: (n: string) => string) {
   const st = (await f.msg({ do: "status" })).ok;
   check("loaded again, it is still joined with the same server", st.configured && st.joined && st.server === u, st);
   check("and catches up with what happened meanwhile", await until(async () => (await f.go(S("fl"))) === "IN") && (await f.go(S("fb"))) === "IN");
+  // the popup's buttons in Firefox
+  await f.click("copy");
+  check("popup: Copy sync code", await until(async () => /^Copied/.test(await f.js(`document.getElementById("msg").textContent`))), await f.js(`document.getElementById("msg").textContent`));
+  await f.js(`document.getElementById("leave").click()`); await sleep(300);
+  check("popup: Disconnect asks for a second press in Firefox", await f.js(`document.getElementById("setup").hidden && /again/.test(document.getElementById("leave").textContent)`));
+  await f.js(`document.getElementById("leave").click()`);
+  check("popup: second press disconnects", await until(() => f.js(`!document.getElementById("setup").hidden`)));
+  await f.js(`(document.getElementById("code").value = ${JSON.stringify(code)}, document.getElementById("join").click())`);
+  check("popup: join again", await until(() => f.js(`!document.getElementById("main").hidden && /^In sync/.test(document.getElementById("msg").textContent)`)));
+  check("still signed in everywhere after re-joining", (await f.go(S("fl"))) === "IN" && (await c.go(S("fb"))) === "IN");
   const e = [(await c.msg({ do: "status" })).ok, (await f.msg({ do: "status" })).ok];
   check("no errors in Chrome or Firefox", e.every(s => !s.error && !s.pending), e);
   await f.close(); await c.close(); srv.kill();
