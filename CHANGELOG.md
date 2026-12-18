@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0
+
+- Firefox support (desktop, version 140 or later). The same sources run in Chrome and Firefox; `bun run build:firefox` writes the Firefox version (only `manifest.json` differs) to `dist/firefox`, and releases include it as a zip. A Chrome browser and a Firefox browser that share a sync code keep each other signed in, both ways.
+- Records written by Firefox use the same ids and fields as Chrome's, so last-write-wins works across browsers and 1.0.0 and 1.1.0 installs read them unchanged.
+- In Firefox, only the default cookie store is synced. Partitioned cookies (Total Cookie Protection and CHIPS), container tabs, private windows and first-party isolated cookies stay in Firefox. Chrome's partitioned cookies are still synced between Chromium browsers, and Firefox skips them.
+- The popup notices when the extension has no access to websites (Firefox lets you switch it off, Chrome as "site access") and offers an Allow access button. Sync pauses with an error until access is back, then catches up.
+- `firefox.com`, `mozilla.org` and `mozilla.com` are on the default exclusion list (Mozilla accounts sign Firefox itself in, like Google does for Chrome). This also applies to existing installs; you can remove them in the popup.
+- Fixed: a cookie the browser refused with an immediate error (rather than a rejected promise) could stop the sync from moving past that record.
+- Compatible with 1.0.0 and 1.1.0: same protocol, key derivation, record format, storage and database. Chrome manifest unchanged apart from the version.
+
 ## 1.1.0
 
 - No built-in default server. You enter your server URL in the popup before starting.

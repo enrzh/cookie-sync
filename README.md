@@ -2,9 +2,9 @@
 
 [Website](https://enrzh.github.io/cookie-sync/) · [Download](https://github.com/enrzh/cookie-sync/releases/latest)
 
-Keeps you signed in across your own Chromium browsers. Cookies are encrypted in the browser before they leave it, and stored on a small server that you run yourself.
+Keeps you signed in across your own browsers: Chromium browsers (Chrome, Edge, Brave and others) and Firefox on the desktop. Cookies are encrypted in the browser before they leave it, and stored on a small server that you run yourself.
 
-- `extension/`: Chrome extension (Manifest V3, no build step, no dependencies)
+- `extension/`: the extension (Manifest V3, no dependencies). Chrome loads this folder as it is; for Firefox, `bun run build:firefox` writes a copy with a Firefox manifest (see [Install in Firefox](#install-in-firefox))
 - `server/`: sync server (Bun + SQLite, one file) and a Docker Compose file
 - `test/`: unit tests and an end-to-end test with real browser profiles
 
@@ -42,8 +42,9 @@ Synced: cookies, including session cookies, HttpOnly and Secure cookies and part
 Never synced:
 
 - Anything that is not a cookie: localStorage, IndexedDB, service workers, tokens kept in page storage. Sites that keep your login there will not follow you.
-- Incognito windows (the extension is not allowed in incognito).
-- Sites on the exclusion list. The default list covers Google and YouTube, Apple and iCloud, PayPal, a number of German banks and brokers, and `localhost` and `127.0.0.1`. Google binds sessions to the device and manages Chrome's own sign-in, so copying them tends to sign you out everywhere. You can edit the list in the popup. See `DEFAULT_EXCLUDE` in `extension/lib.js` for the exact default.
+- Incognito and private windows (the extension is not allowed in them).
+- In Firefox: cookies of container tabs, partitioned cookies (Firefox's Total Cookie Protection keeps every third-party cookie in a partition per site; Chrome has no counterpart) and cookies isolated by first-party isolation. Only Firefox's default cookie store is synced. Chrome's partitioned cookies are still synced between Chromium browsers; Firefox leaves them out.
+- Sites on the exclusion list. The default list covers Google and YouTube, Mozilla (`firefox.com`, `mozilla.org`, `mozilla.com`, where Mozilla accounts live), Apple and iCloud, PayPal, a number of German banks and brokers, and `localhost` and `127.0.0.1`. Google binds sessions to the device and manages Chrome's own sign-in, so copying them tends to sign you out everywhere; a Mozilla account does the same for Firefox Sync. You can edit the list in the popup. See `DEFAULT_EXCLUDE` in `extension/lib.js` for the exact default.
 - Tracking cookies and bot-check cookies that only work for the browser that earned them (for example `_ga`, `_fbp`, `cf_clearance`, `__cf_bm`, `datadome`). The pattern is `SKIP` in `extension/lib.js`.
 
 ## Behaviour you should know about
@@ -90,7 +91,9 @@ Do not expose the plain HTTP port to the internet.
 
 ## Install the extension
 
-Any Chromium-based browser from version 120 works (Chrome, Chromium, Edge, Brave, Vivaldi, and similar).
+Any Chromium-based browser from version 120 works (Chrome, Chromium, Edge, Brave, Vivaldi, and similar), and Firefox from version 140 on the desktop. Safari and mobile browsers are not supported. A Chromium browser and Firefox can share one sync code.
+
+### Chrome and other Chromium browsers
 
 1. Download `extension/` from this repository, or the zip from the latest release.
 2. Open `chrome://extensions` (or `edge://extensions`, `brave://extensions`) and turn on Developer mode.
@@ -98,6 +101,30 @@ Any Chromium-based browser from version 120 works (Chrome, Chromium, Edge, Brave
 4. Pin the Cookie Sync icon if you want to see it.
 
 There is no Chrome Web Store listing. Chrome may show a "disable developer mode extensions" prompt on some systems; that is a limit of side-loading.
+
+### Install in Firefox
+
+Firefox needs its own copy of the extension: the files are the same, only `manifest.json` differs (Firefox runs the background script as an event page, and needs an add-on id). Take `cookie-sync-firefox-<version>.zip` from the latest release, or build it from this repository with `bun run build:firefox` (writes `dist/firefox`).
+
+The release package is not signed by Mozilla. Release and Beta versions of Firefox only install signed add-ons, so there:
+
+1. Unpack the zip.
+2. Open `about:debugging#/runtime/this-firefox`, press **Load Temporary Add-on…** and choose `manifest.json` in the unpacked folder.
+
+A temporary add-on is removed when Firefox quits. After each restart you load it again the same way. Its settings and sync code survive this (they are kept for the add-on id), so it carries on syncing; in between, while it is not loaded, nothing is synced.
+
+To keep it installed permanently you have two options:
+
+- **Sign it yourself as an unlisted add-on.** Upload the zip on [addons.mozilla.org](https://addons.mozilla.org/developers/) (a free developer account) and choose "On your own" (self-distribution). Unlisted add-ons are checked automatically and signed, and are not shown on the site. Install the signed `.xpi` you get back. The add-on id is fixed in the manifest (`cookie-sync@enrzh.github.io`); if you sign your own build, change it to an id of your own first.
+- **Use Firefox Developer Edition, Nightly or ESR** and set `xpinstall.signatures.required` to `false` in `about:config`. Then you can install the zip permanently (`about:addons`, gear menu, **Install Add-on From File…**). Release and Beta Firefox ignore that setting.
+
+Cookie Sync needs access to all websites to read and write cookies; current Firefox grants it when the add-on is installed or loaded. If you take that access away later (in `about:addons` under the add-on's permissions, or in the extensions menu), sync stops and the popup shows an **Allow access** button.
+
+Firefox limits:
+
+- Only the default cookie store is synced: not container tabs, not private windows (the add-on is not allowed there).
+- With first-party isolation turned on (`privacy.firstparty.isolate`, used by some hardening setups), cookies can't be synced; the popup says so.
+- Partitioned cookies are not synced, in either direction (see above).
 
 ## Run the server
 
@@ -164,13 +191,13 @@ bun run test:e2e    # two real browser profiles, the real extension and server
 bun run test        # both
 ```
 
-The end-to-end test launches Chrome for Testing (or Chromium) headless with `--load-extension`. Branded Google Chrome no longer allows that flag, so you need a Chrome for Testing build. Point `CHROME` at the binary, or let the test find one installed with `agent-browser`. It uses local ports 18992 to 18996 and a temporary profile directory. Set `SYNC_SERVER=http://your-server:8092` to test against an existing server (this creates a space on it). Set `OLD_EXT` and `OLD_SERVER` to the extension folder and `server.ts` of an older release to also run the compatibility checks. It is not run in CI because the hosted runners do not provide such a browser.
+The end-to-end test launches Chrome for Testing (or Chromium) headless with `--load-extension`. Branded Google Chrome no longer allows that flag, so you need a Chrome for Testing build. Point `CHROME` at the binary, or let the test find one installed with `agent-browser`. If Firefox is installed (or `FIREFOX` points at its binary), it also runs a headless Firefox next to Chrome, driven through WebDriver BiDi, and checks sync in both directions; without Firefox that part prints `SKIP`. It uses local ports 18990 to 19003 and a temporary profile directory. Set `SYNC_SERVER=http://your-server:8092` to test against an existing server (this creates a space on it). Set `OLD_EXT` and `OLD_SERVER` to the extension folder and `server.ts` of an older release to also run the compatibility checks. It is not run in CI because the hosted runners do not provide such a browser.
 
-There is no build step: edit `extension/` and press reload on `chrome://extensions`.
+For Chrome there is no build step: edit `extension/` and press reload on `chrome://extensions`. For Firefox run `bun run build:firefox` and press Reload on the add-on in `about:debugging`.
 
 ## FAQ
 
-**Does it work with Firefox or Safari?** No. It uses Chromium's `chrome.cookies` API, including partitioned cookies.
+**Does it work with Firefox or Safari?** Firefox on the desktop, yes, from version 140 (see [Install in Firefox](#install-in-firefox)). Safari and mobile browsers, no.
 
 **Can I sync with a friend or family member?** Not recommended. Anyone with the code gets all of your logins. This is built for one person's own devices.
 
@@ -182,7 +209,7 @@ There is no build step: edit `extension/` and press reload on `chrome://extensio
 
 **Is the server's data safe to back up?** Yes; it is a SQLite file and contains only ciphertext. Without the code it is useless.
 
-**How do I update?** Replace the `extension` folder with the new version and press the reload button on the extension's card in `chrome://extensions`. Restarting the browser is not enough: it keeps running the old background script. Update the server by replacing `server.ts` and restarting it. Check the changelog for breaking changes.
+**How do I update?** Replace the `extension` folder with the new version and press the reload button on the extension's card in `chrome://extensions` (in Firefox, load the new version in `about:debugging`, or install the new signed file). Restarting the browser is not enough: it keeps running the old background script. Update the server by replacing `server.ts` and restarting it. Check the changelog for breaking changes.
 
 ## License
 

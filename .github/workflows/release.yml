@@ -17,13 +17,19 @@ jobs:
           tag="${GITHUB_REF_NAME#v}"
           ver="$(python3 -c 'import json;print(json.load(open("extension/manifest.json"))["version"])')"
           if [ "$tag" != "$ver" ]; then echo "tag $tag != manifest version $ver"; exit 1; fi
-      - name: Zip the extension
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.x
+      - name: Zip the extension (Chrome and other Chromium browsers)
         run: |
           cd extension
           zip -r "../cookie-sync-extension-${GITHUB_REF_NAME}.zip" . -x "*.DS_Store" "icons/icon.svg"
+      # Unsigned. Release Firefox loads it only as a temporary add-on; see "Install in Firefox" in the README.
+      - name: Build and zip the Firefox version
+        run: bun scripts/build-firefox.ts dist/firefox --zip "cookie-sync-firefox-${GITHUB_REF_NAME}.zip"
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "cookie-sync-extension-${GITHUB_REF_NAME}.zip" \
+          gh release create "$GITHUB_REF_NAME" "cookie-sync-extension-${GITHUB_REF_NAME}.zip" "cookie-sync-firefox-${GITHUB_REF_NAME}.zip" \
             --title "$GITHUB_REF_NAME" --generate-notes

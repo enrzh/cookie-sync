@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cookie Sync: stay signed in across your own browsers</title>
-<meta name="description" content="Open-source browser extension that keeps your logins in sync between your own browsers, end-to-end encrypted, through a small server you run yourself.">
+<meta name="description" content="Open-source browser extension for Chromium browsers and Firefox that keeps your logins in sync between your own browsers, end-to-end encrypted, through a small server you run yourself.">
 <meta property="og:title" content="Cookie Sync">
 <meta property="og:description" content="Stay signed in across your own browsers. End-to-end encrypted, self-hosted, open source.">
 <meta property="og:type" content="website">
@@ -129,8 +129,9 @@ footer span{margin-right:auto}
     <h2>Browsers</h2>
     <ul class="plain">
       <li><b>Works with Chromium browsers</b> from version 120: Chrome, Edge, Brave, Vivaldi, Opera, Arc and similar, on any desktop system.</li>
-      <li><b>Mix them freely.</b> A login from Chrome on one computer shows up in Brave on another.</li>
-      <li><b>Not supported:</b> Firefox, Safari, and mobile browsers.</li>
+      <li><b>Works with Firefox</b> from version 140 on the desktop. The download is not signed by Mozilla, so release Firefox loads it only as a temporary add-on that you load again after each restart. To keep it installed, sign it yourself as an unlisted add-on on addons.mozilla.org, or use Developer Edition, Nightly or ESR. Container tabs, private windows and partitioned cookies stay in Firefox.</li>
+      <li><b>Mix them freely.</b> A login from Chrome on one computer shows up in Firefox or Brave on another.</li>
+      <li><b>Not supported:</b> Safari and mobile browsers.</li>
     </ul>
   </section>
 
@@ -142,7 +143,7 @@ footer span{margin-right:auto}
 cd cookie-sync/server
 cp .env.example .env    # set BIND_ADDR to your VPN address
 docker compose up -d</code></pre></li>
-      <li><b>Install the extension.</b> Download the zip from the <a href="https://github.com/enrzh/cookie-sync/releases/latest">latest release</a>, unpack it, open <code>chrome://extensions</code>, turn on Developer mode and choose <b>Load unpacked</b>.</li>
+      <li><b>Install the extension.</b> Download the zip from the <a href="https://github.com/enrzh/cookie-sync/releases/latest">latest release</a> and unpack it. In Chrome, open <code>chrome://extensions</code>, turn on Developer mode and choose <b>Load unpacked</b>. In Firefox, use the Firefox zip: open <code>about:debugging</code>, choose <b>This Firefox</b>, then <b>Load Temporary Add-on</b> and pick its <code>manifest.json</code>.</li>
       <li><b>Start syncing in one browser.</b> Open Cookie Sync, enter your server address, press <b>Start syncing</b>, then <b>Copy sync code</b>.</li>
       <li><b>Join from every other browser.</b> Paste the code and press <b>Join</b>.</li>
     </ol>

@@ -4,7 +4,7 @@ Cookie Sync has no telemetry, no analytics, no accounts and no hosted service. T
 
 ## What the extension stores
 
-In `chrome.storage.local` of each browser profile: the server address, the sync code, the exclusion list, state needed for syncing (hashes and sequence numbers of synced cookies, pending changes), and the last status. Disconnecting removes the code and the sync state.
+In the extension's local storage (`chrome.storage.local`) of each browser profile: the server address, the sync code, the exclusion list, state needed for syncing (hashes and sequence numbers of synced cookies, pending changes), and the last status. Disconnecting removes the code and the sync state.
 
 ## What the server stores
 
@@ -19,7 +19,9 @@ The number of records and their timestamps reveal roughly how many cookies you h
 
 ## Permissions
 
-The extension asks for `cookies`, `storage`, `alarms` and access to all sites (`<all_urls>`). Access to all sites is required to read and write cookies for any domain. Cookies are only sent to your server, encrypted.
+The extension asks for `cookies`, `storage`, `alarms` and access to all sites (`<all_urls>`). Access to all sites is required to read and write cookies for any domain. Cookies are only sent to your server, encrypted. If you take the access to all sites away (Firefox allows this per add-on, Chrome as "site access"), syncing stops until you allow it again.
+
+The Firefox version declares, in Firefox's data collection permissions, that it transmits website content and authentication information. That is the cookies, including sign-in sessions, which go to the server you entered, encrypted; they go nowhere else.
 
 ## Removing your data
 
