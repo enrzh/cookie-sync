@@ -13,12 +13,15 @@ use hyper::header::{AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CO
 use hyper::{Method, Request, Response, StatusCode};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 use store::Store;
-use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{oneshot, watch};
 
 pub const MAX_BODY: usize = 16 * 1024 * 1024;
 pub const MAX_WAITERS: usize = 64; // concurrent long polls per space
@@ -117,11 +120,16 @@ enum BodyError {
 }
 
 /// Reads the whole body, up to `MAX_BODY`; gives up when the client sends nothing for a minute.
-async fn read_body(body: Incoming, hint: Option<u64>) -> Result<Vec<u8>, BodyError> {
+async fn read_body(body: Incoming, hint: Option<u64>, gone: &mut watch::Receiver<bool>) -> Result<Vec<u8>, BodyError> {
     let mut body = body;
     let mut buf = Vec::with_capacity(hint.unwrap_or(0).min(MAX_BODY as u64) as usize);
     loop {
-        match tokio::time::timeout(IDLE, body.frame()).await {
+        let frame = tokio::select! {
+            biased;   // what has arrived is read first; only a body still incomplete at end of stream is broken
+            f = tokio::time::timeout(IDLE, body.frame()) => f,
+            _ = gone.wait_for(|g| *g) => return Err(BodyError::Broken),
+        };
+        match frame {
             Ok(None) => return Ok(buf),
             Ok(Some(Ok(frame))) => {
                 if let Ok(data) = frame.into_data() {
@@ -156,6 +164,66 @@ impl Drop for Waiting<'_> {
     }
 }
 
+/// A connection that notices when the client stops sending (end of stream) while a request is being
+/// answered. The client has gone away, or it only shut down its sending side (`printf … | nc` does) and
+/// still waits for the answer. As with the Bun server, a long poll ends then, and the answer is written.
+/// hyper would drop the request at once on end of stream, so it only sees it once the answer is out.
+struct Conn {
+    io: TcpStream,
+    state: Arc<ConnState>,
+}
+
+struct ConnState {
+    busy: AtomicBool, // a request is being answered
+    eof: AtomicBool,
+    gone: watch::Sender<bool>,
+}
+
+/// Marks the connection busy while a request's future exists.
+struct Busy(Arc<ConnState>);
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::SeqCst);
+    }
+}
+
+impl AsyncRead for Conn {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        // Held back while busy: the request's own future finishing wakes this task again.
+        let held = |st: &ConnState| if st.busy.load(Ordering::SeqCst) { Poll::Pending } else { Poll::Ready(Ok(())) };
+        if self.state.eof.load(Ordering::SeqCst) {
+            return held(&self.state);
+        }
+        let before = buf.filled().len();
+        ready!(Pin::new(&mut self.io).poll_read(cx, buf))?;
+        if buf.filled().len() == before && buf.remaining() > 0 {
+            self.state.eof.store(true, Ordering::SeqCst);
+            self.state.gone.send_replace(true);
+            return held(&self.state);
+        }
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for Conn {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, b: &[u8]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write(cx, b)
+    }
+    fn poll_write_vectored(mut self: Pin<&mut Self>, cx: &mut Context<'_>, b: &[std::io::IoSlice<'_>]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write_vectored(cx, b)
+    }
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
 impl Server {
     pub fn new(store: Store, cfg: &Config) -> Arc<Server> {
         Arc::new(Server { wait: cfg.wait, db: Mutex::new(store), waiters: Mutex::new(HashMap::new()), next: AtomicU64::new(0) })
@@ -182,7 +250,8 @@ impl Server {
         }
     }
 
-    pub async fn handle(self: &Arc<Self>, req: Request<Incoming>) -> Res {
+    /// One request. `gone` turns true when the client stops sending (see `Conn`).
+    pub async fn handle(self: &Arc<Self>, req: Request<Incoming>, gone: watch::Receiver<bool>) -> Res {
         // Over the body limit: refused before anything else, as Bun did.
         if content_length(&req).is_some_and(|n| n > MAX_BODY as u64) {
             return too_large();
@@ -197,7 +266,7 @@ impl Server {
         if path != "/v1/sync" || req.method() != Method::POST {
             return error(StatusCode::NOT_FOUND, "not found");
         }
-        match self.sync(req).await {
+        match self.sync(req, gone).await {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("{e}"); // never send details to the client
@@ -206,7 +275,7 @@ impl Server {
         }
     }
 
-    async fn sync(self: &Arc<Self>, req: Request<Incoming>) -> store::Result<Res> {
+    async fn sync(self: &Arc<Self>, req: Request<Incoming>, mut gone: watch::Receiver<bool>) -> store::Result<Res> {
         let Some(token) = token(&req) else { return Ok(error(StatusCode::UNAUTHORIZED, "unauthorized")) };
         // The token is never compared: its SHA-256 is the row key, so lookups leak nothing useful about it.
         let space: String = Sha256::digest(token).iter().map(|b| format!("{b:02x}")).collect();
@@ -216,7 +285,7 @@ impl Server {
         if !known && !len.is_some_and(|n| n <= MAX_PROBE) {
             return Ok(error(StatusCode::FORBIDDEN, "unknown key"));
         }
-        let raw = match read_body(req.into_body(), len).await {
+        let raw = match read_body(req.into_body(), len, &mut gone).await {
             Ok(raw) => raw,
             Err(BodyError::TooLarge) => return Ok(too_large()),
             Err(BodyError::Broken) => return Ok(error(StatusCode::BAD_REQUEST, "bad request")),
@@ -267,7 +336,11 @@ impl Server {
             };
             if let Some((id, rx)) = wait {
                 let _guard = Waiting { srv: self, space: &space, id };
-                let _ = tokio::time::timeout(self.wait, rx).await;
+                tokio::select! {
+                    _ = rx => {}
+                    () = tokio::time::sleep(self.wait) => {}
+                    _ = gone.wait_for(|g| *g) => {}
+                }
             }
         }
         let since = body.since;
@@ -297,11 +370,19 @@ pub async fn serve(listener: TcpListener, srv: Arc<Server>, shutdown: impl std::
         let _ = stream.set_nodelay(true);
         let (srv, http) = (srv.clone(), http.clone());
         tokio::spawn(async move {
+            let (gone, seen) = watch::channel(false);
+            let state = Arc::new(ConnState { busy: AtomicBool::new(false), eof: AtomicBool::new(false), gone });
+            let st = state.clone();
             let svc = hyper::service::service_fn(move |req| {
-                let srv = srv.clone();
-                async move { Ok::<_, std::convert::Infallible>(srv.handle(req).await) }
+                st.busy.store(true, Ordering::SeqCst);
+                let (srv, seen, busy) = (srv.clone(), seen.clone(), Busy(st.clone()));
+                async move {
+                    let r = srv.handle(req, seen).await;
+                    drop(busy);
+                    Ok::<_, std::convert::Infallible>(r)
+                }
             });
-            let _ = http.serve_connection(hyper_util::rt::TokioIo::new(stream), svc).await;
+            let _ = http.serve_connection(hyper_util::rt::TokioIo::new(Conn { io: stream, state }), svc).await;
         });
     }
 }

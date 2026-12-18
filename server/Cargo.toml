@@ -2,7 +2,6 @@
 name = "cookie-sync-server"
 version = "1.2.0"
 edition = "2024"
-rust-version = "1.85"
 description = "Sync server for Cookie Sync: stores opaque, end-to-end encrypted records in SQLite."
 license = "MIT"
 publish = false

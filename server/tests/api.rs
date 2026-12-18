@@ -477,3 +477,37 @@ async fn keeps_going_on_a_database_from_the_bun_server() {
     let types: String = db.query_row("SELECT typeof(t)||typeof(seq)||typeof(data) FROM rec WHERE seq=3", [], |r| r.get(0)).unwrap();
     assert_eq!(types, "integerintegertext");
 }
+
+/// Sends a request, then shuts down the sending side, as `printf … | nc` does, and reads the answer.
+async fn half_closed(addr: &str, req: &[u8]) -> (Res, Duration) {
+    let start = Instant::now();
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    s.write_all(req).await.unwrap();
+    s.shutdown().await.unwrap();
+    let mut buf = Vec::new();
+    let _ = s.read_to_end(&mut buf).await;
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    (Res { status: head.get(9..12).and_then(|s| s.parse().ok()).unwrap_or(0), head: head.into(), body: body.into() }, start.elapsed())
+}
+
+#[tokio::test]
+async fn clients_that_stop_sending_still_get_their_answer() {
+    let s = start(Config { wait: Duration::from_secs(5), ..cfg() }).await;
+    let t = tok();
+    let auth = format!("Bearer {t}");
+    let (r, _) = half_closed(&s.addr, b"GET /alive HTTP/1.1\r\nHost: test\r\n\r\n").await;
+    assert_eq!((r.status, r.body.as_str()), (200, "ok"));
+    let (r, _) = half_closed(&s.addr, &request("POST", "/v1/sync", &[("Authorization", &auth)], br#"{"create":true}"#)).await;
+    assert_eq!((r.status, r.body.as_str()), (200, r#"{"changes":[],"seq":0,"more":false}"#));
+    // a long poll ends when the client stops sending; a client still reading gets the (empty) answer at once
+    let (r, took) = half_closed(&s.addr, &request("POST", "/v1/sync", &[("Authorization", &auth)], br#"{"since":0,"wait":true}"#)).await;
+    assert_eq!((r.status, r.body.as_str()), (200, r#"{"changes":[],"seq":0,"more":false}"#));
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    // a body cut short is a bad request, without waiting for the idle timeout
+    let mut req = request("POST", "/v1/sync", &[("Authorization", &auth), ("Content-Length", "50")], b"");
+    req.extend_from_slice(br#"{"since":0}"#);
+    let (r, took) = half_closed(&s.addr, &req).await;
+    assert_eq!((r.status, r.body.as_str()), (400, r#"{"error":"bad request"}"#));
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}
