@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1
+
+- Fixed: after the sync server restarted, a browser could keep sending but stop receiving until the next alarm, and in one case observed live until the extension was reloaded. Receiving now starts again 5 seconds after a failed request and right after any successful send, and a receiving request that makes no progress for 90 seconds is replaced by a fresh one.
+- Tests: the server is restarted while both browsers wait for changes, after a 70-second outage and three times after short ones; both directions resume within seconds.
+
 ## 1.3.0
 
 - New popup design: a status line with a coloured dot, the open website on a card of its own, the sync numbers at a glance, light and dark mode.
