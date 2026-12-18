@@ -175,6 +175,17 @@ async function chromeOnly() {
   await d.close();
   await b.go(S("back") + "/login"); check("live login B→A", await until(async () => (await a.go(S("back"))) === "IN"));
   await b.go(S("live") + "/logout"); check("logout in B removes it in A", await until(async () => !(await a.get("sid")).some((c: any) => c.domain === "live.test")));
+  // the server down for 70 s while both browsers wait in a long poll, then back on the same database and port: both
+  // directions resume within seconds, without reloading the extension (receiving used to stop until the next alarm or longer)
+  if (mainServer) {
+    await sleep(3000);
+    mainServer.kill(9); await mainServer.exited; await sleep(70_000);
+    mainServer = await serve(SERVER, tmp, 18992);
+    let t0 = Date.now(); await a.set({ url: "http://rs.test/", name: "rs1", value: "a", expirationDate: Date.now() / 1000 + 3600 });
+    check("after a server restart, A → B resumes at once", await until(async () => (await b.get("rs1")).length === 1, 10_000)); console.log("     took ms", Date.now() - t0);
+    t0 = Date.now(); await b.set({ url: "http://rs.test/", name: "rs2", value: "b", expirationDate: Date.now() / 1000 + 3600 });
+    check("after a server restart, B → A resumes at once", await until(async () => (await a.get("rs2")).length === 1, 10_000)); console.log("     took ms", Date.now() - t0);
+  }
   // clear one site with the popup's button: deleted here and in the other browsers, other sites untouched
   {
     await a.go(S("clr") + "/login");
