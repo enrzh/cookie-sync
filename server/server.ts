@@ -39,16 +39,16 @@ const valid = (c: Change) =>
   Number.isSafeInteger(c.t) && typeof c.data === "string" && c.data.length < MAX_DATA;
 
 const write = db.transaction((space: string, changes: Change[]) => {
-  let seq = qSpace.get(space)!.seq, total = qTotal.get(space)!.n;
+  let seq = qSpace.get(space)!.seq, total = qTotal.get(space)!.n, full = 0;
   const start = seq, cap = Date.now() + 5_000; // a fast clock must not win forever
   for (const c of changes) {
     const old = qHas.get(space, c.id), t = Math.min(c.t, cap);
-    if (old ? old.t >= t : total >= MAX_ROWS) continue;
+    if (old ? old.t >= t : total >= MAX_ROWS) { if (!old) full++; continue; }
     if (!old) total++;
     put.run(space, c.id, t, ++seq, c.data);
   }
   if (seq !== start) setSeq.run(seq, space);
-  return seq !== start;
+  return { changed: seq !== start, full };
 });
 
 // Creating a space and checking the limit must not interleave with another request doing the same.
@@ -86,7 +86,10 @@ const server = Bun.serve({
       if (!wantCreate) return json({ error: "unknown key" }, 403);
       if (!create(space)) return json({ error: "server full" }, 403);
     }
-    if (changes.length && write(space, changes)) waiters.get(space)?.forEach(f => f());
+    // full: new records refused because the space holds MAX_ROWS (an added field; older clients ignore it)
+    const w = changes.length ? write(space, changes) : { changed: false, full: 0 };
+    if (w.changed) waiters.get(space)?.forEach(f => f());
+    if (w.full) console.warn(`a sync space is full (MAX_ROWS=${MAX_ROWS}): ${w.full} new records refused`);
 
     if (wait && qSpace.get(space)!.seq <= since) {
       const set = waiters.get(space) ?? new Set<() => void>();
@@ -101,7 +104,7 @@ const server = Bun.serve({
     const rows = qRows.all(space, since, PAGE) as { seq: number }[];
     const seq = qSpace.get(space)!.seq;
     const last = rows.length ? rows[rows.length - 1].seq : Math.min(since, seq);
-    return json({ changes: rows, seq: last, more: last < seq });
+    return json({ changes: rows, seq: last, more: last < seq, ...(w.full ? { full: w.full } : {}) });
   },
 });
 console.log(`cookie-sync on ${HOST}:${server.port} (max ${MAX_SPACES} sync space${MAX_SPACES === 1 ? "" : "s"})`);

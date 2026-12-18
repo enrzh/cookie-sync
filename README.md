@@ -87,7 +87,7 @@ Do not expose the plain HTTP port to the internet.
 - **Session cookies** have no expiry; they are synced while the browsers run but may be dropped by one browser on restart.
 - A site that rotates its session cookie on every request can cause a lot of sync traffic or races between browsers. Add such sites to the exclusion list.
 - Clocks: conflicts are decided by timestamps from the browsers. A change a browser makes after it has taken in another browser's change always counts as the later one, whatever its clock says. Changes made in two browsers before either saw the other's are decided by the clocks: the server caps timestamps at 5 seconds in the future, but a browser whose clock is behind can lose such a conflict unfairly.
-- The server keeps at most 50,000 records per space and accepts new records after that only as updates to existing ones.
+- The server keeps at most 50,000 records per space (`MAX_ROWS`). Records are never removed: every cookie that was ever synced, and every deletion, keeps one, so a space only grows. When it is full, changes to cookies it already has still sync, but new cookies do not; the extension shows a note saying so. Raise `MAX_ROWS`, or start over as described under [Reset](#reset).
 
 ## Install the extension
 

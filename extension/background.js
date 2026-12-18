@@ -192,9 +192,11 @@ const push = () => lock(async () => {
     const send = Object.entries(S.pending).filter(([, p]) => p.c || p.sure || now - (p.at ?? p.t) >= DELETE_HOLD);
     for (let i = 0; i < send.length; i += 300) {
       const part = send.slice(i, i + 300);
-      await call({ since: Number.MAX_SAFE_INTEGER, changes: await Promise.all(part.map(async ([id, p]) =>
+      const r = await call({ since: Number.MAX_SAFE_INTEGER, changes: await Promise.all(part.map(async ([id, p]) =>
         ({ id, t: p.t, data: await B.seal(id, p.c ? { c: p.c } : { c: null, d: { ...p.d, value: "" } }) }))) });
       for (const [id, p] of part) { S.known[id] = { h: p.h, e: p.e }; delete S.pending[id]; }
+      // The server keeps at most MAX_ROWS records and drops new ones beyond that (it says how many; older servers say nothing).
+      if (r.full) S.note = `The server is full (MAX_ROWS): ${r.full} new cookies were not synced. Raise MAX_ROWS on the server, or reset it (see README).`;
     }
     if (Object.keys(S.pending).length) schedule(DELETE_HOLD);
     await ok();

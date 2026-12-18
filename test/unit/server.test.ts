@@ -110,9 +110,10 @@ describe("server options", () => {
   });
   test("MAX_ROWS caps records per space", async () => {
     const s = await start({ MAX_ROWS: "3" }), t = tok();
-    await sync(s.url, t, { create: true, changes: [1, 2, 3, 4].map(i => ({ id: id(i), t: 1, data: "d" })) });
+    const w = await sync(s.url, t, { create: true, changes: [1, 2, 3, 4].map(i => ({ id: id(i), t: 1, data: "d" })) });
+    expect(w.body.full).toBe(1);   // says how many new records it refused
     expect((await sync(s.url, t, { since: 0 })).body.seq).toBe(3);
-    await sync(s.url, t, { changes: [{ id: id(1), t: 2, data: "upd" }] });   // updates still work when full
+    expect((await sync(s.url, t, { changes: [{ id: id(1), t: 2, data: "upd" }] })).body.full).toBeUndefined();   // updates still work when full
     expect((await sync(s.url, t, { since: 3 })).body.changes[0].data).toBe("upd");
   });
   test("opens a database written in the v1.0.0 schema", async () => {
