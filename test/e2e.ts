@@ -28,6 +28,7 @@ const app = Bun.serve({ port: 18993, hostname: "127.0.0.1", fetch(q) {
   const h: any = { "content-type": "text/html" };
   if (u.pathname === "/login") { const id = crypto.randomUUID(); sessions.add(id); h["set-cookie"] = `sid=${id}; HttpOnly; Path=/; Max-Age=86400`; return new Response("in", { headers: h }); }
   if (u.pathname === "/logout") { sessions.delete(sid!); h["set-cookie"] = "sid=; Path=/; Max-Age=0"; return new Response("out", { headers: h }); }
+  if (u.pathname === "/anon") { const r = new Headers(h); r.append("set-cookie", "csrf=1; HttpOnly; Path=/; Max-Age=86400"); r.append("set-cookie", "anon=1; HttpOnly; Path=/; Max-Age=86400"); return new Response("anon", { headers: r }); }
   if (!sid) h["set-cookie"] = "visitor=1; Path=/; Max-Age=86400";
   return new Response(sid && sessions.has(sid) ? "IN" : "OUT", { headers: h });
 } });
@@ -372,6 +373,19 @@ async function sync() {
   check("sync: a change made while paused survives resume and is shared", await both("p", "b-paused"), [await val(a, "p"), await val(b, "p")]);
   check("sync: unless another browser changed that cookie meanwhile", await both("r", "a-meanwhile"), [await val(a, "r"), await val(b, "r")]);
   check("sync: a cookie deleted while paused comes back", await both("g", "old"), [await val(a, "g"), await val(b, "g")]);
+
+  // a browser that visited many sites signed out (two anonymous HttpOnly cookies each, against one for the login)
+  // joins: it must not sign the others out of all of them
+  const js = Array.from({ length: 6 }, (_, i) => S(`jn${i}`));
+  for (const s of js) await a.go(s + "/login");
+  const cj = new Browser("sc", 18985); await cj.launch();
+  for (const s of js) await cj.go(s + "/anon");
+  const jc = await cj.msg({ do: "join", code: plug.url + "#" + code.split("#")[1] }); check("sync: a third browser joins", jc.ok?.joined, jc);
+  await sleep(6000);
+  const ins = async (br: Browser) => { const r: string[] = []; for (const s of js) r.push(await br.go(s)); return r.join(); };
+  check("sync: joining after visiting sites signed out signs nobody out", (await ins(a)) === Array(6).fill("IN").join() && (await ins(cj)) === Array(6).fill("IN").join(), [await ins(a), await ins(cj)]);
+  check("sync: and says what it did", /6 sites/.test((await cj.msg({ do: "status" })).ok.note), (await cj.msg({ do: "status" })).ok.note);
+  await cj.close();
 
 
   // offline for more than 2 minutes (B's clock is moved on instead of waiting): on a site the others changed meanwhile,

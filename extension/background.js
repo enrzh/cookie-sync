@@ -239,6 +239,7 @@ async function reconcile(first, create) {
   for (const r of recs) saw(r.t);
   const group = (l, f) => { const m = new Map(); for (const x of l) { const k = site(f(x)); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return m; };
   const R = group(recs.filter(r => wanted(r.c ?? r.d)), r => (r.c ?? r.d).domain), L = group(local, c => c.domain);
+  const drop = [];   // on joining: the others' cookies of sites taken whole from this browser
   for (const name of new Set([...R.keys(), ...L.keys()])) {
     const rs = R.get(name) ?? [], ls = L.get(name) ?? [];
     const live = rs.filter(r => r.c && alive(r.c));
@@ -250,7 +251,7 @@ async function reconcile(first, create) {
         if (gone && !first && S.known[id]?.h !== "x") { await write(id, null, gone.d); continue; }
         S.pending[id] = { t: tick(), c, h: await B.hash(c), e: c.expirationDate };
       }
-      for (const r of live) if (!mine.has(r.id)) S.pending[r.id] = { t: tick(), c: null, d: r.c, h: "x", sure: true };
+      for (const r of live) if (!mine.has(r.id)) drop.push(r);
       continue;
     }
     for (const r of rs) {
@@ -266,6 +267,14 @@ async function reconcile(first, create) {
       else S.pending[id] = { t: tick(), c, h: await B.hash(c), e: c.expirationDate };
     }
   }
+  // A join that would delete the others' cookies on many sites is more likely a browser that visited them signed out
+  // (anonymous HttpOnly cookies count as "signed in") than one signed in everywhere: as with "clear browsing data",
+  // nothing is deleted elsewhere then; this browser takes those cookies too.
+  const n = new Set(drop.map(r => site(r.c.domain))).size;
+  if (n >= MASS_SITES) {
+    for (const r of drop) await write(r.id, r.c, r.d);
+    S.note = `On joining, ${n} sites had cookies here and in the other browsers; both sets were kept, nothing was signed out.`;
+  } else for (const r of drop) S.pending[r.id] = { t: tick(), c: null, d: r.c, h: "x", sure: true };
   S.seq = seq; S.joined = true; await ok();
 }
 const start = () => lock(async () => { if (active()) try { await reconcile(!S.joined, false); } catch (e) { await failed(e); } })
