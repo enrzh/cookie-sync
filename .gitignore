@@ -18,3 +18,5 @@ shot*.png
 .idea/
 .vscode/
 dist/
+# Rust build output
+server/target/

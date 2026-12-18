@@ -5,7 +5,7 @@
 Keeps you signed in across your own browsers: Chromium browsers (Chrome, Edge, Brave and others) and Firefox on the desktop. Cookies are encrypted in the browser before they leave it, and stored on a small server that you run yourself.
 
 - `extension/`: the extension (Manifest V3, no dependencies). Chrome loads this folder as it is; for Firefox, `bun run build:firefox` writes a copy with a Firefox manifest (see [Install in Firefox](#install-in-firefox))
-- `server/`: sync server (Bun + SQLite, one file) and a Docker Compose file
+- `server/`: sync server (Rust + SQLite, one small binary), a Dockerfile and a Docker Compose file
 - `test/`: unit tests and an end-to-end test with real browser profiles
 
 Cookie Sync is a personal tool. There is no hosted service, no account system and no telemetry. If you do not want to run a server, this is not for you.
@@ -59,6 +59,8 @@ Never synced:
 Cookies that merely expire or are evicted are not shared as deletions.
 
 **Coming back online.** A browser that has been offline or asleep for more than 2 minutes first takes the other browsers' newer state, then shares its own changes. On a site another browser changed meanwhile, it takes the other browsers' cookies, also in place of its own changes there (a cookie only it has is kept and shared); its changes on other sites are shared. Session cookies (no expiry date) from the server are not applied after a plain browser restart if the browser no longer has them, since closing the browser ended that session.
+
+**Clearing one site.** The popup shows the website of the open tab with its number of cookies. **Clear cookies** deletes all of that site's cookies in this browser after a confirmation; if the site is synced, your other browsers delete them too, so it signs you out of that site everywhere. To clear a site only in one browser, put it on the exclusion list first (the site card's **Never sync** button).
 
 **Pausing and disconnecting.** Pause stops sending and receiving without forgetting the code. On resume (and when Firefox loads the temporary add-on again), a cookie changed in this browser meanwhile is kept and shared, unless another browser changed the same cookie, which then wins; a synced cookie deleted here meanwhile comes back. If the server cannot be reached at that moment, this comparison is retried every 30 seconds until it can. Disconnect forgets the code and local sync state; cookies already in the browser stay as they are. Neither deletes anything on the server.
 
@@ -131,16 +133,16 @@ Firefox limits:
 
 ## Run the server
 
-You need to choose where it runs. A small always-on machine (a home server, NAS, Raspberry Pi, VPS) is typical. Data is a single SQLite file.
+You need to choose where it runs. A small always-on machine (a home server, NAS, Raspberry Pi, VPS) is typical. Data is a single SQLite file. The server is one small program written in Rust, with SQLite built in; it needs nothing else installed.
 
 ### Docker Compose
 
 ```bash
 cd server
-docker compose up -d
+docker compose up -d --build
 ```
 
-The compose file mounts `server.ts` read-only and stores data in `./data`. By default it listens on `127.0.0.1` only, so to reach it from other devices set `BIND_ADDR` to the address of your VPN interface (or put a TLS reverse proxy in front). Copy `server/.env.example` to `server/.env` and adjust:
+The compose file builds a small image from `server/Dockerfile` (a static binary on a distroless base, running as a non-root user with a read-only file system) and stores data in `./data`. By default it listens on `127.0.0.1` only, so to reach it from other devices set `BIND_ADDR` to the address of your VPN interface (or put a TLS reverse proxy in front). Copy `server/.env.example` to `server/.env` and adjust:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -149,11 +151,30 @@ The compose file mounts `server.ts` read-only and stores data in `./data`. By de
 | `MAX_SPACES` | `1` | How many separate sync codes ("spaces") the server accepts |
 | `SYNC_UID` / `SYNC_GID` | `1000` / `1000` | Container user; must be able to write `./data` |
 
-### Plain Bun
+### Prebuilt binary
+
+Releases after 1.2.0 include static Linux binaries for x86_64 and arm64 (`cookie-sync-server-<version>-x86_64-unknown-linux-musl.tar.gz` and `…-aarch64-unknown-linux-musl.tar.gz`). They run on any Linux distribution, including a Raspberry Pi with a 64-bit system.
 
 ```bash
-DATA_DIR=./data PORT=8092 bun server/server.ts
+tar -xzf cookie-sync-server-*-x86_64-unknown-linux-musl.tar.gz
+mkdir -p data
+DATA_DIR=./data PORT=8092 ./cookie-sync-server-*/cookie-sync-server
 ```
+
+### From source
+
+With a Rust toolchain (stable, `cargo`):
+
+```bash
+cd server
+cargo build --release
+mkdir -p data
+DATA_DIR=./data PORT=8092 ./target/release/cookie-sync-server
+```
+
+`bun run server` from the repository root does the same with `DATA_DIR=./server/data`.
+
+### Settings
 
 Create the data directory first. Environment variables:
 
@@ -165,7 +186,13 @@ Create the data directory first. Environment variables:
 | `MAX_SPACES` | `1` | How many separate sync codes ("spaces") the server accepts |
 | `MAX_ROWS` | `50000` | Records kept per space |
 
-Check that it runs: `curl http://your-server:8092/alive` should print `ok`.
+Check that it runs: `curl http://your-server:8092/alive` should print `ok`. `cookie-sync-server --health` does the same check against the `PORT` (and `HOST`) it is given and exits with 0 or 1, for container health checks and monitoring.
+
+### Moving from the Bun server
+
+Up to version 1.2.0 the server was `server/server.ts`, run with Bun. The Rust server is a drop-in replacement: same protocol, same settings, same database. Stop the old server and start the new one on the same data directory (the same `DATA_DIR`, or the same `./data` next to the compose file). It opens the existing `sync.db` and continues where the old one stopped; browsers keep their sync code and notice nothing, apart from a failed request or two while the server restarts. With Docker Compose, replace `docker-compose.yaml` with the new one and run `docker compose up -d --build`.
+
+Going back works the same way: the old `server.ts` opens a database the new server wrote. Extensions 1.0.0 to 1.2.0 work with either server.
 
 ## Connect your browsers
 
@@ -189,13 +216,16 @@ If the code leaked, also sign out of the affected sites (or change passwords whe
 ## Development and tests
 
 ```bash
-bun run test:unit   # pure functions: crypto, cookie identity, filters
-bun run test:e2e    # two real browser profiles, the real extension and server
+bun run test:unit   # pure functions: crypto, cookie identity, filters; the server's HTTP API and database
+bun run test:e2e    # real browser profiles, the real extension and server
 bun run test        # both
+cd server && cargo test   # the server's own tests
 bun run test:soak   # randomized convergence test, several minutes (not part of test)
 ```
 
-The end-to-end test launches Chrome for Testing (or Chromium) headless with `--load-extension`. Branded Google Chrome no longer allows that flag, so you need a Chrome for Testing build. Point `CHROME` at the binary, or let the test find one installed with `agent-browser`. If Firefox is installed (or `FIREFOX` points at its binary), it also runs a headless Firefox next to Chrome, driven through WebDriver BiDi, and checks sync in both directions; without Firefox that part prints `SKIP`. It uses local ports 18985 to 19003 and a temporary profile directory. Set `SYNC_SERVER=http://your-server:8092` to test against an existing server (this creates a space on it). Set `OLD_EXT` and `OLD_SERVER` to the extension folder and `server.ts` of an older release to also run the compatibility checks. It is not run in CI because the hosted runners do not provide such a browser.
+Both test commands build the server first with `cargo build --release` (fast when nothing changed), so they need a Rust toolchain; or point `SERVER_BIN` at a server binary. `SERVER_TS=<server.ts of an older release>` runs the server unit tests against that Bun server instead, which shows the two behave the same.
+
+The end-to-end test launches Chrome for Testing (or Chromium) headless with `--load-extension`. Branded Google Chrome no longer allows that flag, so you need a Chrome for Testing build. Point `CHROME` at the binary, or let the test find one installed with `agent-browser`. If Firefox is installed (or `FIREFOX` points at its binary), it also runs a headless Firefox next to Chrome, driven through WebDriver BiDi, and checks sync in both directions; without Firefox that part prints `SKIP`. It uses local ports 18985 to 19003 and a temporary profile directory. Set `SYNC_SERVER=http://your-server:8092` to test against an existing server (this creates a space on it). Set `OLD_EXT` and `OLD_SERVER` to the extension folder and `server.ts` of an older release (1.0.0 to 1.2.0) to also run the compatibility checks; they run the old Bun server with Bun and swap it with the new server on the same database. It is not run in CI because the hosted runners do not provide such a browser.
 
 The soak test (`test/soak.ts`) runs two Chrome profiles, Firefox if present, and a browser that joins late, all on one sync code, through random cookie changes, logins, races, bursts, mass clears, pauses, exclusions, restarts, a browser offline for over two minutes, a server restart and outage, and stopped service workers. After a quiet period it checks that every browser holds the server's cookies (apart from documented exceptions), that no change nobody raced was lost, that nothing is pending or failing, that the server holds no plaintext and that nothing loops. It prints its seed; `SEED=` replays a run, `OPS=` and `MINUTES=` set its size, `SKEW_MS=` runs one profile with a wrong clock, `FIREFOX=none` leaves Firefox out. `MODE=bulk` measures a first sync of 3,000 cookies and 20,000 old records, `MODE=limits` a full server. It uses local ports 19100 to 19199.
 
@@ -215,7 +245,7 @@ For Chrome there is no build step: edit `extension/` and press reload on `chrome
 
 **Is the server's data safe to back up?** Yes; it is a SQLite file and contains only ciphertext. Without the code it is useless.
 
-**How do I update?** Replace the `extension` folder with the new version and press the reload button on the extension's card in `chrome://extensions` (in Firefox, load the new version in `about:debugging`, or install the new signed file). Restarting the browser is not enough: it keeps running the old background script. Update the server by replacing `server.ts` and restarting it. Check the changelog for breaking changes.
+**How do I update?** Replace the `extension` folder with the new version and press the reload button on the extension's card in `chrome://extensions` (in Firefox, load the new version in `about:debugging`, or install the new signed file). Restarting the browser is not enough: it keeps running the old background script. Update the server by replacing the binary (or `docker compose up -d --build` after pulling the new version) and restarting it; from 1.2.0 or earlier see [Moving from the Bun server](#moving-from-the-bun-server). Check the changelog for breaking changes.
 
 ## License
 

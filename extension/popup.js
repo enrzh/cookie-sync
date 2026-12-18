@@ -6,43 +6,99 @@ const send = async (what, o = {}) => {
   if (r.error) throw new Error(r.error);
   return r.ok;
 };
-const say = (t, err) => { $("msg").textContent = t; $("msg").className = err ? "err" : ""; };
+// A message the user caused (Copied, an error) stays a few seconds before the status refresh may replace it.
+let held = 0;
+const say = (t, kind = "", hold = 0) => { $("msg").textContent = t; $("msg").className = kind; held = hold ? Date.now() + hold : 0; };
 const ago = t => {
   if (!t) return "never";
   const s = Math.round((Date.now() - t) / 1000);
-  return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : new Date(t).toLocaleString();
+  return s < 60 ? "now" : s < 3600 ? Math.round(s / 60) + " min" : s < 86400 ? Math.round(s / 3600) + " h" : new Date(t).toLocaleDateString();
 };
-let v, here;
+const plural = (n, one, more = one + "s") => `${n} ${n === 1 ? one : more}`;
+
+let v, here, tab, info;
 function show(s) {
   v = s; $("setup").hidden = s.configured; $("main").hidden = !s.configured;
   $("access").hidden = !!s.access; $("grant").hidden = !s.needsGrant;
   $("access-text").textContent = s.needsGrant ? "Cookie Sync needs access to all websites to read and write their cookies. Nothing is synced until you allow it." : s.accessMsg ?? "";
-  if (!s.configured) { if (!$("server").value && s.server) $("server").value = s.server; return say(s.error ? s.error : "", !!s.error); }
+  showSite();
+  const free = Date.now() > held;
+  if (!s.configured) {
+    if (!$("server").value && s.server) $("server").value = s.server;
+    if (free) say(s.error || "Not set up in this browser", s.error ? "err" : "");
+    return;
+  }
   $("pause").textContent = s.paused ? "Resume sync" : "Pause sync";
   if (document.activeElement !== $("exclude")) $("exclude").value = s.exclude.join("\n");
   $("defaults").hidden = !s.excludeRemoved?.length;
-  $("here").hidden = !here || s.exclude.includes(here); $("here").textContent = `Never sync ${here}`;
   $("s-server").textContent = s.server;
   $("s-last").textContent = ago(s.lastOk);
-  $("s-count").textContent = s.count;
+  $("s-count").textContent = s.count.toLocaleString();
   $("s-pending").textContent = s.pending;
-  $("s-error").textContent = s.error ? `${s.error} (${ago(s.errorAt)})` : "";
-  $("s-error").hidden = $("s-error-l").hidden = !s.error;
+  $("s-error").textContent = s.error ? `${s.error} (${ago(s.errorAt)}${s.errorAt && Date.now() - s.errorAt >= 60_000 ? " ago" : ""})` : "";
+  $("s-error-l").hidden = !s.error;
   $("note").hidden = !s.note; $("note-text").textContent = s.note;
-  say(s.paused ? "Paused: nothing is sent or received" : s.error ? "Not syncing" : !s.joined ? "Connecting…" : "In sync", s.error && !s.paused);
+  if (free) {
+    if (s.paused) say("Paused: nothing is sent or received", "paused");
+    else if (s.error) say("Not syncing", "err");
+    else if (!s.joined) say("Connecting…", "busy");
+    else say("In sync", "ok");
+  }
 }
+
+// --- this site -----------------------------------------------------------------
+const neverSynced = () => v?.exclude?.some(x => here === x || here.endsWith("." + x));
+function showSite() {
+  if (!here) return;
+  $("site").hidden = false;
+  $("site-name").textContent = here; $("site-avatar").textContent = here[0];
+  const ex = neverSynced(), synced = v?.configured && !ex;
+  const n = info?.count;
+  $("site-meta").textContent = n == null ? "" :
+    (n ? plural(n, "cookie") : "No cookies") + (v?.configured ? (ex ? " · never synced" : v.paused ? " · sync paused" : " · synced") : "");
+  $("clear").disabled = !n;
+  $("here").hidden = !v?.configured;
+  $("here").textContent = ex ? "Sync this site" : "Never sync";
+  $("here").title = ex ? `Remove ${here} from the sites that are never synced` : `Stop syncing ${here} in this browser`;
+  $("clear-text").textContent = !n ? "" :
+    `Delete ${plural(n, "cookie")} of ${here}? This signs you out there` +
+    (synced && !v.paused ? " in this browser and in your other synced browsers." :
+      synced ? " in this browser; your other browsers follow when you resume sync." : " in this browser only.");
+}
+const refreshSite = async () => { if (here) { info = await send("siteInfo", { site: here }); showSite(); } };
+
+// --- buttons -------------------------------------------------------------------
 // Firefox shows its permission prompt only for a call made directly in the click handler, so nothing may be awaited before it.
 const grant = () => chrome.permissions.request({ origins: ["<all_urls>"] });
-const on = (id, f) => $(id).addEventListener("click", async e => { e.target.disabled = true; try { await f(); } catch (x) { say(x.message, true); } finally { e.target.disabled = false; } });
+const on = (id, f) => $(id).addEventListener("click", async e => {
+  const b = e.currentTarget; b.disabled = true;
+  try { await f(); } catch (x) { say(x.message, "err", 5000); } finally { b.disabled = false; showSite(); }
+});
 on("grant", async () => { if (!(await grant())) throw new Error("Access was not allowed"); show(await send("status")); });
-on("create", async () => { say("Uploading…"); show(await send("create", { server: $("server").value.trim() })); });
-on("join", async () => { say("Joining…"); const code = $("code").value; $("code").value = ""; show(await send("join", { code })); });
-on("copy", async () => { await navigator.clipboard.writeText(await send("code")); say("Copied. Paste it in your other browser."); });
-on("pause", async () => show(await send("pause", { on: !v.paused })));
-on("save", async () => { $("exclude").blur(); show(await send("exclude", { list: $("exclude").value.split("\n") })); });
-on("defaults", async () => show(await send("exclude", { list: [...new Set([...v.exclude, ...DEFAULT_EXCLUDE])] })));
-on("here", async () => show(await send("exclude", { list: [...v.exclude, here] })));
+on("create", async () => { say("Uploading…", "busy", 60_000); held = 0; show(await send("create", { server: $("server").value.trim() })); });
+on("join", async () => { say("Joining…", "busy", 60_000); const code = $("code").value; $("code").value = ""; held = 0; show(await send("join", { code })); });
+on("copy", async () => { await navigator.clipboard.writeText(await send("code")); say("Copied. Paste it in your other browser.", "ok", 4000); });
+on("pause", async () => { held = 0; show(await send("pause", { on: !v.paused })); });
+on("save", async () => { $("exclude").blur(); show(await send("exclude", { list: $("exclude").value.split("\n") })); await refreshSite(); });
+on("defaults", async () => { show(await send("exclude", { list: [...new Set([...v.exclude, ...DEFAULT_EXCLUDE])] })); await refreshSite(); });
+on("here", async () => {
+  const list = neverSynced() ? v.exclude.filter(x => !(here === x || here.endsWith("." + x))) : [...v.exclude, here];
+  show(await send("exclude", { list }));
+});
 on("dismiss", async () => show(await send("dismiss")));
+on("clear", async () => { await refreshSite(); $("cleared").hidden = true; $("clear-confirm").hidden = !info?.count; $("site-actions").hidden = !!info?.count; });
+on("clear-cancel", async () => { $("clear-confirm").hidden = true; $("site-actions").hidden = false; });
+on("clear-go", async () => {
+  const r = await send("clearSite", { site: here });
+  $("clear-confirm").hidden = true; $("site-actions").hidden = false;
+  $("cleared-text").textContent = `Deleted ${plural(r.removed, "cookie")} of ${here}` +
+    (r.synced ? ". Your other browsers follow within seconds." : r.paused ? ". Your other browsers follow when you resume sync." : ".") +
+    (r.failed ? ` ${r.failed} could not be deleted.` : "");
+  $("cleared").hidden = false;
+  await refreshSite();
+});
+on("reload", async () => { await chrome.tabs.reload(tab.id); window.close(); });
+
 // Firefox may not show confirm() in a toolbar popup, so there the button asks for a second press instead.
 const FIREFOX = location.protocol === "moz-extension:";
 let armed = 0;
@@ -51,9 +107,13 @@ on("leave", async () => {
     armed = Date.now(); $("leave").textContent = "Press again to disconnect (logins stay as they are)";
     return setTimeout(() => { $("leave").textContent = "Disconnect this browser"; }, 5000);
   }
-  if (FIREFOX || confirm("Stop syncing in this browser? Its logins stay as they are.")) { armed = 0; show(await send("leave")); }
+  if (FIREFOX || confirm("Stop syncing in this browser? Its logins stay as they are.")) { armed = 0; held = 0; show(await send("leave")); }
 });
-const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-try { const u = new URL(tab.url); if (/^http/.test(u.protocol)) here = site(u.hostname); } catch {}
-const refresh = () => send("status").then(show, e => say(e.message, true));
-refresh(); setInterval(() => { if (v?.configured || v?.access === false) refresh(); }, 2000);
+
+// popup.html?tab=<id> shows the popup for that tab (the tests open the popup as a tab of its own).
+const forTab = +new URLSearchParams(location.search).get("tab");
+[tab] = forTab ? [await chrome.tabs.get(forTab)] : await chrome.tabs.query({ active: true, currentWindow: true });
+try { const u = new URL(tab.url); if (/^https?:$/.test(u.protocol) && u.hostname) here = site(u.hostname); } catch {}
+const refresh = () => send("status").then(show, e => say(e.message, "err"));
+await refresh(); refreshSite().catch(() => {});
+setInterval(() => { if (v?.configured || v?.access === false) refresh(); }, 2000);

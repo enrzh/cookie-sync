@@ -11,6 +11,6 @@
     "test:soak": "bun test/soak.ts",
     "test": "bun run test:unit && bun run test:e2e",
     "build:firefox": "bun scripts/build-firefox.ts",
-    "server": "DATA_DIR=${DATA_DIR:-./server/data} bun server/server.ts"
+    "server": "DATA_DIR=${DATA_DIR:-./server/data} cargo run --release --manifest-path server/Cargo.toml"
   }
 }

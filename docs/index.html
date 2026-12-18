@@ -70,6 +70,7 @@ footer a{color:var(--soft)}
 footer span{margin-right:auto}
 .grid.two{grid-template-columns:repeat(auto-fit,minmax(19rem,1fr))}
 @media (max-width:560px){header nav a:not(:last-child){display:none}.hero{padding:3rem 0 2.5rem}.grid.two{grid-template-columns:1fr}}
+.shots{display:flex;gap:18px;justify-content:center;flex-wrap:wrap;margin:18px 0 6px}.shots img{width:300px;max-width:100%;height:auto;border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.18)}
 </style>
 </head>
 <body>
@@ -99,6 +100,15 @@ footer span{margin-right:auto}
     <p class="note">Free and open source (MIT). No account, no telemetry, no hosted service.</p>
   </div>
 
+  <section id="popup">
+    <h2>One click away</h2>
+    <p>The popup shows whether you're in sync and the website you're on. <b>Clear cookies</b> signs you out of that site in every synced browser at once; <b>Never sync</b> keeps a site in one browser.</p>
+    <div class="shots">
+      <img src="popup-light.png" alt="Cookie Sync popup in light mode: In sync, the open website with 13 cookies, Clear cookies and Never sync buttons, sync numbers" width="340" height="465">
+      <img src="popup-clear-dark.png" alt="Cookie Sync popup in dark mode asking to confirm deleting the cookies of the open website" width="340" height="550">
+    </div>
+  </section>
+
   <section id="how">
     <h2>How it works</h2>
     <div class="flow">
@@ -120,7 +130,7 @@ footer span{margin-right:auto}
     <div class="grid two">
       <div class="card"><h3>Sensitive sites stay out</h3><p>Google, Apple, PayPal and a list of banks are never synced by default. Add your own sites in the popup, or exclude the current tab with one click.</p></div>
       <div class="card"><h3>Clearing data stays local</h3><p>Wiping cookies in one browser does not sign you out everywhere. A normal sign-out of one site does.</p></div>
-      <div class="card"><h3>You hold the data</h3><p>The server is one file (Bun and SQLite) that runs in Docker on a home server, NAS or VPS. Back it up or delete it whenever you like.</p></div>
+      <div class="card"><h3>You hold the data</h3><p>The server is one small program (Rust and SQLite) that runs in Docker or on its own on a home server, NAS or VPS. Its data is one file: back it up or delete it whenever you like.</p></div>
       <div class="card"><h3>Pause any time</h3><p>A pause switch, a status view with the last sync and errors, and a toolbar badge when something needs attention.</p></div>
     </div>
   </section>
@@ -142,7 +152,7 @@ footer span{margin-right:auto}
 <pre><code>git clone https://github.com/enrzh/cookie-sync
 cd cookie-sync/server
 cp .env.example .env    # set BIND_ADDR to your VPN address
-docker compose up -d</code></pre></li>
+docker compose up -d --build</code></pre></li>
       <li><b>Install the extension.</b> Download the zip from the <a href="https://github.com/enrzh/cookie-sync/releases/latest">latest release</a> and unpack it. In Chrome, open <code>chrome://extensions</code>, turn on Developer mode and choose <b>Load unpacked</b>. In Firefox, use the Firefox zip: open <code>about:debugging</code>, choose <b>This Firefox</b>, then <b>Load Temporary Add-on</b> and pick the Firefox zip.</li>
       <li><b>Start syncing in one browser.</b> Open Cookie Sync, enter your server address, press <b>Start syncing</b>, then <b>Copy sync code</b>.</li>
       <li><b>Join from every other browser.</b> Paste the code and press <b>Join</b>.</li>

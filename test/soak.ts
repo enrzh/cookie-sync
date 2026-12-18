@@ -13,6 +13,7 @@ import { join } from "node:path";
 import * as L from "../extension/lib.js";
 import { Browser, Firefox, Plug, env, firefoxBin, root, sleep, until } from "./browsers.ts";
 import { firefoxManifest } from "../scripts/build-firefox.ts";
+import { serverCmd } from "./server-cmd";
 
 const SEED = Number(process.env.SEED ?? Math.floor(Math.random() * 2 ** 31));
 const OPS = Number(process.env.OPS ?? 400), MINUTES = Number(process.env.MINUTES ?? 5), MODE = process.env.MODE ?? "soak";
@@ -33,11 +34,13 @@ const SRV_PORT = 19100, SITE_PORT = 19101, DATA = join(tmp, "data"); mkdirSync(D
 // a snapshot of the extension, so editing it during a run changes nothing (EXT_DIR: test another copy, e.g. an older release)
 const EXT = join(tmp, "ext"); cpSync(process.env.EXT_DIR ?? join(root, "extension"), EXT, { recursive: true });
 const EXT_FF = join(tmp, "ext-firefox"); cpSync(EXT, EXT_FF, { recursive: true });
-const SERVER = join(tmp, "server.ts"); cpSync(process.env.SERVER_FILE ?? join(root, "server/server.ts"), SERVER);
+// the server: the Rust server (SERVER_BIN, or built with cargo), or SERVER_FILE=<server.ts of an older release>; also a snapshot
+const SRC = serverCmd(process.env.SERVER_FILE), SERVER = [...SRC.slice(0, -1), join(tmp, SRC.at(-1)!.endsWith(".ts") ? "server.ts" : "server-bin")];
+cpSync(SRC.at(-1)!, SERVER.at(-1)!);
 writeFileSync(join(EXT_FF, "manifest.json"), JSON.stringify(firefoxManifest(JSON.parse(readFileSync(join(EXT, "manifest.json"), "utf8"))), null, 2));
 let srv: any = null;
 async function serverUp(extra: Record<string, string> = {}) {
-  srv = Bun.spawn(["bun", SERVER], { env: { ...process.env, DATA_DIR: DATA, PORT: String(SRV_PORT), HOST: "127.0.0.1", ...extra }, stdout: "ignore", stderr: "inherit" });
+  srv = Bun.spawn(SERVER, { env: { ...process.env, DATA_DIR: DATA, PORT: String(SRV_PORT), HOST: "127.0.0.1", ...extra }, stdout: "ignore", stderr: "inherit" });
   env.procs.push(srv);
   if (!(await until(() => fetch(`http://127.0.0.1:${SRV_PORT}/alive`).then(r => r.ok, () => false), 8000))) throw new Error("server did not start");
 }

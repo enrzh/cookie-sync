@@ -1,12 +1,14 @@
 // Real Chrome profiles, a real Firefox, the real extension and server, and a tiny site with real logins.
 // bun test/e2e.ts   (SYNC_SERVER=http://… to test a deployed server; FIREFOX=<binary> to pick a Firefox, FIREFOX=none to skip it)
+// The server is the Rust server in server/ (built with cargo, or SERVER_BIN=<binary>).
 // Compatibility with an older release (optional): OLD_EXT=<old extension folder> OLD_SERVER=<old server.ts> bun test/e2e.ts
-// runs the old extension next to this one, swaps old and new server on the same database, and upgrades the old install in place.
-// The old folders are only read (copied to a temp dir).
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readdirSync } from "node:fs";
+// runs the old extension next to this one, swaps the old Bun server and the new server on the same database, and upgrades
+// the old install in place. The old folders are only read (copied to a temp dir).
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as L from "../extension/lib.js";
 import { Browser, Firefox, Plug, buildFirefox, clockCopy, env, firefoxBin, root, sleep, until } from "./browsers.ts";
+import { serverCmd } from "./server-cmd";
 const tmp = env.tmp = realpathSync(mkdtempSync("/tmp/cookie-sync-"));
 const VERSION = (await Bun.file(join(root, "extension/manifest.json")).json()).version;
 let fails = 0;
@@ -14,14 +16,15 @@ const check = (name: string, ok: boolean, info: unknown = "") => { if (!ok) fail
 
 const procs = env.procs;
 let url = process.env.SYNC_SERVER!;
-const serve = async (file: string, dir: string, port: number) => {
-  const p = Bun.spawn(["bun", file], { env: { ...process.env, DATA_DIR: dir, PORT: String(port), HOST: "127.0.0.1" }, stdout: "ignore", stderr: "inherit" });
+const SERVER = serverCmd();
+const serve = async (cmd: string[], dir: string, port: number) => {
+  const p = Bun.spawn(cmd, { env: { ...process.env, DATA_DIR: dir, PORT: String(port), HOST: "127.0.0.1" }, stdout: "ignore", stderr: "inherit" });
   procs.push(p);
   await until(() => fetch(`http://127.0.0.1:${port}/alive`).then(r => r.ok, () => false), 5000);
   return p;
 };
 let mainServer: any;
-if (!url) { mainServer = await serve(join(root, "server/server.ts"), tmp, 18992); url = "http://127.0.0.1:18992"; }
+if (!url) { mainServer = await serve(SERVER, tmp, 18992); url = "http://127.0.0.1:18992"; }
 const sessions = new Set<string>();
 const app = Bun.serve({ port: 18993, hostname: "127.0.0.1", fetch(q) {
   const u = new URL(q.url), sid = /sid=([\w-]+)/.exec(q.headers.get("cookie") ?? "")?.[1];
@@ -89,6 +92,33 @@ async function chromeOnly() {
   await d.close();
   await b.go(S("back") + "/login"); check("live login B→A", await until(async () => (await a.go(S("back"))) === "IN"));
   await b.go(S("live") + "/logout"); check("logout in B removes it in A", await until(async () => !(await a.get("sid")).some((c: any) => c.domain === "live.test")));
+  // clear one site with the popup's button: deleted here and in the other browsers, other sites untouched
+  {
+    await a.go(S("clr") + "/login");
+    for (let i = 0; i < 6; i++) await a.set({ url: `http://s${i}.clr.test/`, name: "c" + i, value: "1", expirationDate: Date.now() / 1000 + 3600 });
+    await a.set({ url: "http://clr.test/", name: "_ga", value: "track" });
+    const onB = async () => (await b.js(`chrome.cookies.getAll({domain:"clr.test"})`)).length;
+    await until(async () => (await onB()) >= 7);
+    const otherB = (await b.js(`chrome.cookies.getAll({})`)).filter((c: any) => !c.domain.endsWith("clr.test")).length;
+    await a.go(S("clr"));
+    const [t] = await a.js(`chrome.tabs.query({url:"http://clr.test/*"})`);
+    const pop = await a.open(`chrome-extension://${a.ext}/popup.html?tab=${t.id}`);
+    check("popup: shows the open site and its cookies", await until(async () => /^clr\.test$/.test(await a.js(`document.getElementById("site-name").textContent`, pop)) &&
+      /^8 cookies · synced$/.test(await a.js(`document.getElementById("site-meta").textContent`, pop))), await a.js(`document.getElementById("site-meta").textContent`, pop));
+    await a.js(`document.getElementById("clear").click()`, pop);
+    check("popup: Clear asks first and says it signs out everywhere", await until(async () => /other synced browsers/.test(await a.js(`document.getElementById("clear-confirm").hidden ? "" : document.getElementById("clear-text").textContent`, pop))));
+    await a.js(`document.getElementById("clear-go").click()`, pop);
+    check("popup: Clear deletes all cookies of the site here", await until(async () => (await a.js(`chrome.cookies.getAll({domain:"clr.test"})`)).length === 0 &&
+      /^Deleted 8 cookies of clr\.test/.test(await a.js(`document.getElementById("cleared-text").textContent`, pop))), await a.js(`document.getElementById("cleared-text").textContent`, pop));
+    const t0 = Date.now();
+    check("cleared site is deleted in the other browser", await until(async () => (await onB()) === 0, 15000), await b.js(`chrome.cookies.getAll({domain:"clr.test"})`));
+    console.log("     took ms", Date.now() - t0);
+    check("clearing one site leaves other sites alone", (await b.js(`chrome.cookies.getAll({})`)).filter((c: any) => !c.domain.endsWith("clr.test")).length >= otherB);
+    check("clearing one site is not taken for clear browsing data", !(await a.msg({ do: "status" })).ok.note);
+    const bad = await a.msg({ do: "clearSite", site: "com" });
+    check("clearSite refuses something that isn't a site", /Not a website/.test(bad.error ?? ""), bad);
+    await a.cmd("Target.closeTarget", { targetId: (await a.cmd("Target.getTargets")).targetInfos.find((x: any) => x.url.includes("popup.html?tab="))?.targetId }).catch(() => {});
+  }
 
   const exp = Date.now() / 1000 + 5e6;
   await a.set({ url: "https://x.sec.test/", name: "__Host-s", value: "ü=;1", secure: true, httpOnly: true, sameSite: "strict", path: "/", expirationDate: exp }).catch(() => {});
@@ -115,10 +145,10 @@ async function chromeOnly() {
   await b.js(`window.confirm=()=>true; document.getElementById("leave").click()`); check("popup: disconnect shows setup", await until(() => b.js(`!document.getElementById("setup").hidden`)));
   await b.js(`document.getElementById("code").value=${JSON.stringify(code)}; document.getElementById("join").click()`);
   check("popup: join shows status", await until(() => b.js(`!document.getElementById("main").hidden && /^In sync/.test(document.getElementById("msg").textContent)`)), await b.js("document.getElementById('msg').textContent"));
-  if (process.env.SHOT) { const r = await b.cmd("Page.captureScreenshot", { clip: { x: 0, y: 0, width: 330, height: 330, scale: 2 } }, b.page); await Bun.write(process.env.SHOT, Buffer.from(r.data, "base64")); }
+  if (process.env.SHOT) { const r = await b.cmd("Page.captureScreenshot", { clip: { x: 0, y: 0, width: 340, height: 520, scale: 2 } }, b.page); await Bun.write(process.env.SHOT, Buffer.from(r.data, "base64")); }
   const st = (await b.msg({ do: "status" })).ok; check("no errors reported", st.error === "" && st.pending === 0, st);
-  check("popup: status view shows server and synced cookies", await until(() => b.js(`document.getElementById("s-server").textContent === ${JSON.stringify(url)} && +document.getElementById("s-count").textContent > 0 && document.getElementById("s-last").textContent === "just now"`)),
-    await b.js(`document.querySelector("dl").innerText`));
+  check("popup: status view shows server and synced cookies", await until(() => b.js(`document.getElementById("s-server").textContent === ${JSON.stringify(url)} && +document.getElementById("s-count").textContent.replace(/\D/g, "") > 0 && document.getElementById("s-last").textContent === "now"`)),
+    await b.js(`document.querySelector(".stats").innerText`));
 
   // pause: nothing comes in while paused, it catches up on resume
   await b.js(`document.getElementById("pause").click()`);
@@ -147,7 +177,7 @@ async function chromeOnly() {
     const sid = async (br: Browser) => (await br.get("sid")).find((c: any) => c.domain === "one.test")?.value;
     const was = await sid(b2); await b2.go(S("one") + "/login"); const now = await sid(b2); await sleep(1500);
     await b2.close();
-    mainServer = await serve(join(root, "server/server.ts"), tmp, 18992);
+    mainServer = await serve(SERVER, tmp, 18992);
     const b3 = new Browser("b", 18995); await b3.launch();
     check("unsent login survives restart and is sent", now !== was && await until(async () => (await b3.msg({ do: "status" })).ok.pending === 0) && (await sid(b3)) === now, [was, now, await sid(b3)]);
     await b3.close();
@@ -158,13 +188,12 @@ async function compat(S: (n: string) => string) {
   console.log("--- compatibility with the older release");
   const up = join(tmp, "ext-up"), oldSrv = join(tmp, "old-server.ts"), data = join(tmp, "compat-data"), port = 18997, u = `http://127.0.0.1:${port}`;
   cpSync(process.env.OLD_EXT!, up, { recursive: true }); cpSync(process.env.OLD_SERVER!, oldSrv);
-  cpSync(join(root, "server/server.ts"), join(tmp, "new-server.ts"));
   mkdirSync(data);
   const o = new Browser("old", 18998, up), n = new Browser("new", 18999);
   await Promise.all([o.launch(), n.launch()]);
   const oldVer = await o.js("chrome.runtime.getManifest().version");
   check(`old extension loaded (v${oldVer})`, oldVer !== VERSION, oldVer);
-  let srv = await serve(oldSrv, data, port);
+  let srv = await serve(serverCmd(oldSrv), data, port);
   await o.go(S("c1") + "/login");
   const c = await o.msg({ do: "create", server: u }); check("old ext + old server: create", c.ok?.joined, c);
   check("old ext stores its server address", (await o.store("server")).server === u);
@@ -173,11 +202,11 @@ async function compat(S: (n: string) => string) {
   check("old → new (old server)", await until(async () => (await n.go(S("c1"))) === "IN"));
   await n.go(S("c2") + "/login"); check("new → old (old server)", await until(async () => (await o.go(S("c2"))) === "IN"));
 
-  const swap = async (file: string) => { srv.kill(); await srv.exited; srv = await serve(file, data, port); };
-  await swap(join(tmp, "new-server.ts"));
+  const swap = async (cmd: string[]) => { srv.kill(); await srv.exited; srv = await serve(cmd, data, port); };
+  await swap(SERVER);
   await o.go(S("c3") + "/login"); check("old → new (new server on the old database)", await until(async () => (await n.go(S("c3"))) === "IN", 45000));
   await n.go(S("c4") + "/login"); check("new → old (new server on the old database)", await until(async () => (await o.go(S("c4"))) === "IN", 45000));
-  await swap(oldSrv);
+  await swap(serverCmd(oldSrv));
   await o.go(S("c5") + "/login"); check("old → new (back on the old server)", await until(async () => (await n.go(S("c5"))) === "IN", 45000));
   await n.go(S("c6") + "/login"); check("new → old (back on the old server)", await until(async () => (await o.go(S("c6"))) === "IN", 45000));
   if (firefoxBin) {   // Firefox joins the old extension's space on the old server
@@ -198,7 +227,7 @@ async function compat(S: (n: string) => string) {
     check("old Chrome reads Firefox's records without errors and moves on", !so.error && !sf.error && (await o.store("seq")).seq > seq0, { so, sf });
     await f.close();
   } else console.log("SKIP Firefox with the older release (Firefox not installed)");
-  await swap(join(tmp, "new-server.ts"));
+  await swap(SERVER);
   await n.go(S("c2") + "/logout"); check("logout new → old", await until(async () => !(await o.get("sid")).some((c: any) => c.domain === "c2.test"), 45000));
 
   // in-place upgrade of the old install, with a customised never-synced list
@@ -229,7 +258,7 @@ async function compat(S: (n: string) => string) {
 async function firefox(S: (n: string) => string) {
   console.log("--- Chrome and Firefox");
   const data = join(tmp, "ff-data"), port = 18990, u = `http://127.0.0.1:${port}`; mkdirSync(data);
-  const srv = await serve(join(root, "server/server.ts"), data, port);
+  const srv = await serve(SERVER, data, port);
   const c = new Browser("cx", 19001), f = new Firefox("fx", 19002, buildFirefox());
   await Promise.all([c.launch(), f.launch()]);
   const ad = await f.addon();
@@ -331,7 +360,7 @@ async function firefox(S: (n: string) => string) {
 async function sync() {
   console.log("--- sync edge cases");
   const data = join(tmp, "sync-data"), port = 18988; mkdirSync(data);
-  await serve(join(root, "server/server.ts"), data, port);
+  await serve(SERVER, data, port);
   const plug = new Plug(18989, `http://127.0.0.1:${port}`);
   const a = new Browser("sa", 18986), b = new Browser("sb", 18987, clockCopy(join(root, "extension"), join(tmp, "ext-clock")));
   await Promise.all([a.launch(), b.launch()]);
