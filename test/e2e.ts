@@ -183,8 +183,13 @@ async function chromeOnly() {
   check("exclusion list keeps additions and removals apart", ex.ok?.excludeAdded?.join() === "excl.test" && ex.ok?.excludeRemoved?.join() === "paypal.com", ex);
   await a2.go(S("excl") + "/login"); await a2.go(S("incl") + "/login");
   check("site added to the list stays out", await until(async () => (await b.go(S("incl"))) === "IN") && (await b.go(S("excl"))) === "OUT");
+  // the popup acts on what it shows: wait until it shows the list changed above. It refreshes every 2 s, but Chrome
+  // throttles timers of a tab hidden for over 5 minutes to once a minute, so bring the popup tab to the front first
+  await b.cmd("Page.bringToFront", {}, b.page);
+  await until(() => b.js(`!document.getElementById("defaults").hidden && document.getElementById("exclude").value.split("\\n").includes("excl.test")`), 70_000);
   await b.js(`document.getElementById("defaults").click()`);
-  check("popup: restore built-in sites", await until(async () => { const s = (await b.msg({ do: "status" })).ok; return s.exclude.includes("paypal.com") && s.exclude.includes("excl.test"); }));
+  check("popup: restore built-in sites", await until(async () => { const s = (await b.msg({ do: "status" })).ok; return s.exclude.includes("paypal.com") && s.exclude.includes("excl.test"); }, 30_000),
+    { status: await b.msg({ do: "status" }).then(r => ({ add: r.ok?.excludeAdded, off: r.ok?.excludeRemoved })), popup: await b.js(`document.getElementById("exclude").value.split("\\n").filter(x => /excl|paypal/.test(x))`), url: await b.js("location.href") });
   if (!process.env.SYNC_SERVER) { const raw = (await Promise.all(readdirSync(tmp).filter(f => f.startsWith("sync.db")).map(f => Bun.file(join(tmp, f)).text()))).join(""); check("server data contains no site names or sessions", !/\.test|__Host|sid/.test(raw) && ![...sessions].some(s => raw.includes(s))); }
   await a2.close(); await b.close();
 
