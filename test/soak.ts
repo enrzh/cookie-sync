@@ -374,7 +374,9 @@ async function verify() {
   // plaintext: no site names, cookie names or values on the server
   const raw = readdirSync(DATA).filter(x => x.startsWith("sync.db")).map(x => readFileSync(join(DATA, x)).toString("latin1")).join("");
   const values = [...ops.values()].flat().map(o => o.val?.value).filter((v): v is string => !!v && v.length >= 12 && /^[\x20-\x7e]+$/.test(v)).slice(0, 300);
-  const pm = /\.test|twin|sid2|rotate/.exec(raw), pv = values.find(v => raw.includes(v));
+  // Stored data is base64url text, so short words like "twin" turn up in it by chance (about 1 run in 6 matched one):
+  // only a whole word counts, not one inside a run of base64 letters. "." never occurs in base64url.
+  const pm = /\.test|(?<![A-Za-z0-9_-])(?:twin|sid2|rotate)(?![A-Za-z0-9_-])/.exec(raw), pv = values.find(v => raw.includes(v));
   const at = pm ? pm.index : pv ? raw.indexOf(pv) : -1;
   check("server data has no plaintext (site names, cookie names, values)", at < 0,
     { match: pm?.[0] ?? pv, context: JSON.stringify(raw.slice(Math.max(0, at - 80), at + 80)) });
@@ -487,6 +489,16 @@ async function bulk() {
   log(`300-cookie burst arrived after ${Date.now() - t} ms`); check("a 300-cookie burst arrives", ok4);
   const st = await Promise.all([a, b].map(status));
   check("no errors after the bulk run", st.every(z => !z.error), st.map(z => z.error));
+  // the extension's own cost with this big state: reading all of it (each wake-up) and writing all of it (what a full save costs)
+  const cost = await a.b.js(`(async () => { const r = []; for (let i = 0; i < 5; i++) { let t = performance.now(); const s = await chrome.storage.local.get(null);
+    const get = performance.now() - t; t = performance.now(); await chrome.storage.local.set(s); r.push([get, performance.now() - t]); }
+    const med = k => Math.round(r.map(x => x[k]).sort((x, y) => x - y)[2]); return { readAll: med(0), writeAll: med(1) }; })()`);
+  log(`state cost (median of 5): reading all ${cost.readAll} ms, writing all ${cost.writeAll} ms, ${await a.b.js("chrome.storage.local.getBytesInUse(null)")} bytes`);
+  // a quiet minute: how much the extension writes when nothing changes (wrapping storage.local.set in the worker)
+  const probe = `(globalThis.__w ??= (() => { const w = { n: 0, bytes: 0 }, set = chrome.storage.local.set.bind(chrome.storage.local);
+    chrome.storage.local.set = o => { w.n++; w.bytes += JSON.stringify(o).length; return set(o); }; return w; })(), globalThis.__w)`;
+  await a.b.sw(probe); await sleep(60_000); const w = await a.b.sw(probe);
+  log(`quiet minute: ${w.n} saves, ${Math.round(w.bytes / 1024)} KB written`);
 }
 
 // --- MAX_ROWS reached ----------------------------------------------------------------------------------------------------

@@ -33,6 +33,9 @@ function show(s) {
   $("defaults").hidden = !s.excludeRemoved?.length;
   $("s-server").textContent = s.server;
   $("s-last").textContent = ago(s.lastOk);
+  // Receiving runs as one long poll after the other (an answer at least every 20 s), so a long silence means it is stuck.
+  const quiet = s.joined && !s.paused && !s.error && Date.now() - (s.recvAt || 0) > 120_000;
+  $("s-recv").textContent = s.paused ? "paused" : !s.recvAt ? "not yet" : quiet ? `no answer for ${ago(s.recvAt)}` : "live";
   $("s-count").textContent = s.count.toLocaleString();
   $("s-pending").textContent = s.pending;
   $("s-error").textContent = s.error ? `${s.error} (${ago(s.errorAt)}${s.errorAt && Date.now() - s.errorAt >= 60_000 ? " ago" : ""})` : "";
@@ -42,6 +45,7 @@ function show(s) {
     if (s.paused) say("Paused: nothing is sent or received", "paused");
     else if (s.error) say("Not syncing", "err");
     else if (!s.joined) say("Connecting…", "busy");
+    else if (quiet && s.recvAt) say("Not receiving: reconnecting…", "busy");
     else say("In sync", "ok");
   }
 }

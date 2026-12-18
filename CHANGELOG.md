@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0
+
+- New: the popup shows whether this browser is receiving ("live", or how long the server has been silent) and says "Not receiving: reconnecting…" when it is stuck for more than 2 minutes.
+- Faster: a change reaches the other browsers in about 0.3 s instead of 0.8–1.1 s (it waits 0.2 s instead of 0.8 s for changes that come together).
+- Faster: cookie changes are saved together instead of one by one: a burst of 300 cookies syncs in 0.6 s instead of 43 s.
+- Lighter: only the parts of the state that changed are written. With many cookies, an idle browser wrote about 3 MB a minute; now a few bytes.
+- Fixed: when the browser stopped the extension in the middle of comparing with the server, that comparison was only done again at the next browser start. It is now retried within 30 seconds.
+- Tests: the stress test's check for readable text in the server's data no longer matches short words that turn up by chance in the encrypted text (about 1 run in 6).
+
 ## 1.3.2
 
 Fixes from a randomized stress test (three browsers, Chrome and Firefox, restarts, outages, clock skew); each has an end-to-end test.

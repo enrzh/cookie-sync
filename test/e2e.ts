@@ -167,7 +167,7 @@ async function chromeOnly() {
   check("popup: join shows status", await until(() => b.js(`!document.getElementById("main").hidden && /^In sync/.test(document.getElementById("msg").textContent)`)), await b.js("document.getElementById('msg').textContent"));
   if (process.env.SHOT) { const r = await b.cmd("Page.captureScreenshot", { clip: { x: 0, y: 0, width: 340, height: 520, scale: 2 } }, b.page); await Bun.write(process.env.SHOT, Buffer.from(r.data, "base64")); }
   const st = (await b.msg({ do: "status" })).ok; check("no errors reported", st.error === "" && st.pending === 0, st);
-  check("popup: status view shows server and synced cookies", await until(() => b.js(`document.getElementById("s-server").textContent === ${JSON.stringify(url)} && +document.getElementById("s-count").textContent.replace(/\D/g, "") > 0 && document.getElementById("s-last").textContent === "now"`)),
+  check("popup: status view shows server and synced cookies", await until(() => b.js(`document.getElementById("s-server").textContent === ${JSON.stringify(url)} && +document.getElementById("s-count").textContent.replace(/\D/g, "") > 0 && document.getElementById("s-last").textContent === "now" && document.getElementById("s-recv").textContent === "live"`)),
     await b.js(`document.querySelector(".stats").innerText`));
 
   // pause: nothing comes in while paused, it catches up on resume

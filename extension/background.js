@@ -13,25 +13,48 @@ const FPI = "First-party isolation is on in this Firefox (privacy.firstparty.iso
 // --- state -------------------------------------------------------------------
 // known: id -> {h,e} last synced state (h "x" = deleted); pending: id -> {t,c|null,d,h,e}
 // Storage keys of v1.0.0 keep their meaning; v1.1.0 only adds excludeAdd, excludeOff and errorAt; v1.2.0 adds none;
-// later: lastT (highest change time seen) and redo (a comparison with the server is due).
-// There is no default server: a configured install always has `server` stored, since every save() writes all of S.
-let S, B, gen = 0;   // gen changes on connect/leave, so a long poll of an old session is dropped
+// later: lastT (highest change time seen), redo (a comparison with the server is due) and recvAt (last answer to a poll).
+// There is no default server: a configured install always has `server` stored, since save() writes every part of S that
+// differs from what is stored.
+let S, B, gen = 0;
+const savedAs = {};   // key -> mark() of what storage holds
+function mark(v) {
+  const s = JSON.stringify(v) ?? "";
+  let a = 2166136261, b = 5381;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b, 33) ^ c; }
+  return `${s.length}:${a >>> 0}:${b >>> 0}`;
+}   // gen changes on connect/leave, so a long poll of an old session is dropped
 let access = true, accessMsg = "";  // Firefox: host permission for all sites, which the user can take away
 const ready = (async () => {
   const stored = await chrome.storage.local.get(null);
   S = { server: "", key: "", paused: false, exclude: DEFAULT_EXCLUDE, seq: 0, known: {}, pending: {},
-    joined: false, lastOk: 0, error: "", errorAt: 0, note: "", lastT: 0, redo: false, ...stored };
+    joined: false, lastOk: 0, error: "", errorAt: 0, note: "", lastT: 0, redo: false, recvAt: 0, ...stored };
   if (!Array.isArray(S.excludeAdd) || !Array.isArray(S.excludeOff)) {   // v1.0.0 stored only the full list, made from its defaults
     const { add, off } = Array.isArray(stored.exclude) ? splitExclude(stored.exclude, V1_DEFAULT_EXCLUDE) : { add: [], off: [] };
     S.excludeAdd = add; S.excludeOff = off;
   }
+  for (const [k, v] of Object.entries(stored)) savedAs[k] = mark(v);
   S.exclude = effectiveExclude(S.excludeAdd, S.excludeOff);   // new defaults of later versions apply too
   if (S.key) try { B = await box(S.key); } catch (e) { S.key = ""; S.error = "Stored sync code is invalid; join again"; }
   const e = accessMsg = await accessError();
   access = !e;
   if (e && S.key) S.error = e;
 })();
-const save = () => chrome.storage.local.set(S);
+// Only the parts of S that changed since they were last stored are written. Writing all of it at every server answer
+// (every 20 s) rewrote the whole list of known cookies, megabytes with many cookies, while usually only seq and a time changed.
+// mark() is a fingerprint (length and two 32-bit hashes of the JSON), cheap next to writing the data out.
+async function save() {
+  const out = {}, marks = {};
+  for (const [k, v] of Object.entries(S)) { const m = mark(v); if (savedAs[k] !== m) { out[k] = v; marks[k] = m; } }
+  if (!Object.keys(out).length) return;
+  Object.assign(savedAs, marks);   // before the write: a save started meanwhile compares against what this one writes
+  try { await chrome.storage.local.set(out); } catch (e) { for (const k in marks) delete savedAs[k]; throw e; }
+}
+// Cookie events come in bursts (a login sets dozens, a page load hundreds): writing all of S for each one made bursts
+// slow. They are saved together a moment later instead. Lost in between (worker stopped), the next start's comparison
+// with the server still finds the change.
+let saving;
+const saveSoon = () => { saving ??= setTimeout(() => { saving = null; lock(save); }, 250); };
 let chain = ready;
 const lock = fn => { const r = chain.then(fn); chain = r.catch(e => console.error(e)); return r; };
 const tick = () => (S.lastT = Math.max(Date.now(), S.lastT + 1));
@@ -84,8 +107,8 @@ chrome.cookies.onChanged.addListener(({ cookie, removed, cause }) => {
       if (unchanged(S.known[id], h, c.expirationDate)) delete S.pending[id];
       else S.pending[id] = { t: tick(), c, h, e: c.expirationDate };
     }
-    await save();
-    schedule(sure ? 300 : removed ? DELETE_HOLD + 100 : 800);
+    saveSoon();
+    schedule(sure ? 300 : removed ? DELETE_HOLD + 100 : 200);   // changes that come together still go in one request
   });
 });
 let timer, due = Infinity;
@@ -247,7 +270,7 @@ async function poll() {
       await lock(async () => {
         if (g !== gen || !active() || run.signal.aborted) return;
         await apply(await openRows(r.changes));
-        S.seq = r.seq; await ok();
+        S.seq = r.seq; S.recvAt = Date.now(); await ok();
       });
       if (Object.keys(S.pending).length) schedule(0);
     }
@@ -316,7 +339,8 @@ async function reconcile(first, create) {
   S.seq = seq; S.joined = true; S.redo = false; await ok();
 }
 // Browser start, resume, sites back in sync: compare with the server. If that fails, the alarm tries again (redo).
-const start = () => lock(async () => { if (active()) try { S.redo = true; await reconcile(!S.joined, false); } catch (e) { await failed(e); } })
+// redo is saved first: a worker stopped in the middle of the comparison does it again at the next alarm.
+const start = () => lock(async () => { if (active()) try { S.redo = true; await save(); await reconcile(!S.joined, false); } catch (e) { await failed(e); } })
   .then(push).then(poll);
 
 chrome.runtime.onStartup.addListener(start);
@@ -334,7 +358,7 @@ chrome.alarms.onAlarm.addListener(async () => {
 ready.then(() => { badge(); poll(); });
 
 // --- popup -------------------------------------------------------------------
-const view = () => ({ access, accessMsg, needsGrant: accessMsg === NO_ACCESS, server: S.server, configured: !!S.key, joined: S.joined, paused: S.paused, exclude: S.exclude, lastOk: S.lastOk,
+const view = () => ({ access, accessMsg, needsGrant: accessMsg === NO_ACCESS, server: S.server, configured: !!S.key, joined: S.joined, paused: S.paused, exclude: S.exclude, lastOk: S.lastOk, recvAt: S.recvAt,
   error: S.error, errorAt: S.errorAt, note: S.note, count: Object.values(S.known).filter(k => k.h !== "x").length,
   pending: Object.keys(S.pending).length, excludeAdded: S.excludeAdd, excludeRemoved: S.excludeOff });
 async function connect({ server, key }, create) {
