@@ -291,7 +291,7 @@ async function soak() {
 
     const x = pickOne(all.filter(y => y.b));
     const r = rnd();
-    try {
+    try { await Promise.race([(async () => {   // a browser that stops answering must not hang the run
     if (r < 0.50) { const sp = pickOne(specs.filter(s => forBrowser(x, s))); await doSet(x, sp, randVal(sp)); }
     else if (r < 0.68) { const sp = pickOne(specs.filter(s => forBrowser(x, s))); await doSet(x, sp, null); }
     else if (r < 0.78) {   // log in or out through the site itself
@@ -313,6 +313,7 @@ async function soak() {
     } else {   // a short-lived cookie that runs out during the run
       const sp = pickOne(specs.filter(s => forBrowser(x, s))); const v = randVal(sp); v.exp = Math.round(Date.now() / 1000 + 5 + int(20)); await doSet(x, sp, v);
     }
+    })(), sleep(60_000).then(() => { throw new Error("op timed out after 60 s"); })]);
     } catch (e) { harness.push(`${el()} ${x.name}: ${String(e).slice(0, 120)}`); log("harness error (op skipped):", String(e).slice(0, 120)); }
     // Chrome stops an extension's service worker whenever it likes; here sometimes right after a change
     if (x.kind === "chrome" && x.b && chance(0.05)) {
