@@ -115,7 +115,14 @@ async function write(id, c, d) {
   // A browser may refuse a cookie, also by throwing at once (unknown property or value): skip it, never stall the sync on it.
   const run = f => Promise.resolve().then(f).catch(() => {});
   if (c && alive(c)) await run(() => chrome.cookies.set(setArgs(c)));
-  else if (!c) await run(() => chrome.cookies.remove({ url: urlOf(d), name: d.name, ...(d.partitionKey ? { partitionKey: d.partitionKey } : {}) }));
+  else if (!c) {
+    // cookies.remove() takes the cookies of that name the URL would get: in Chrome all of them, also the parent domain's
+    // and those of other paths, which would then be shared as deletions too. Expiring exactly this cookie takes only it.
+    const pk = d.partitionKey ? { partitionKey: d.partitionKey } : {};
+    await run(() => chrome.cookies.set({ ...setArgs({ ...d, value: "" }), expirationDate: 1 }));
+    const left = await Promise.resolve().then(() => chrome.cookies.getAll({ url: urlOf(d), name: d.name, ...pk })).catch(() => []);
+    if (left.some(x => x.domain === d.domain && x.path === d.path)) await run(() => chrome.cookies.remove({ url: urlOf(d), name: d.name, ...pk }));
+  }
 }
 async function apply(recs, remoteWins = false) {
   if (remoteWins) {

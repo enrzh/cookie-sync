@@ -43,6 +43,23 @@ finally { for (const p of procs) p.kill(); app.stop(true); await sleep(800); rmS
 console.log(fails ? `${fails} FAILED` : "ALL PASSED"); process.exit(fails ? 1 : 0);
 
 function S(n: string) { return `http://${n}.test:18993`; }
+// Cookies of one name on a host, on its parent domain and on another path are three records. Deleting one of them,
+// in any browser, must leave the other two everywhere (Chrome's cookies.remove() would take all three).
+async function twins(label: string, x: any, ys: any[], host: string) {
+  const exp = Math.round(Date.now() / 1000 + 5e6), all = [x, ...ys];
+  const vals = async (b: any) => (await b.get("twin")).filter((c: any) => c.domain.replace(/^\./, "") === host).map((c: any) => c.value).sort().join();
+  const everywhere = (v: string) => until(async () => (await Promise.all(all.map(vals))).every(z => z === v), 15000);
+  await x.set({ url: `http://${host}/`, name: "twin", value: "host", expirationDate: exp });
+  await x.set({ url: `http://${host}/`, domain: host, name: "twin", value: "domain", expirationDate: exp });
+  await x.set({ url: `http://${host}/a`, path: "/a", name: "twin", value: "path", expirationDate: exp });
+  check(`${label}: same-named cookies arrive as three`, await everywhere("domain,host,path"), await Promise.all(all.map(vals)));
+  await x.set({ url: `http://${host}/a`, path: "/a", name: "twin", value: "", expirationDate: 1 });   // as a site deletes it
+  await sleep(5000);
+  check(`${label}: deleting the /a one leaves the others everywhere`, await everywhere("domain,host"), await Promise.all(all.map(vals)));
+  await ys[0].set({ url: `http://${host}/`, domain: host, name: "twin", value: "", expirationDate: 1 });
+  await sleep(5000);
+  check(`${label}: deleting the domain one leaves the host one everywhere`, await everywhere("host"), await Promise.all(all.map(vals)));
+}
 async function chromeOnly() {
   const a = new Browser("a", 18994), b = new Browser("b", 18995);
   await Promise.all([a.launch(), b.launch()]);
@@ -77,6 +94,7 @@ async function chromeOnly() {
   await a.set({ url: "https://x.sec.test/", domain: "sec.test", name: "sess", value: "s" });
   const same = async (n: string) => { const [x] = await a.get(n), [y] = await b.get(n); if (x && y) { delete x.storeId; delete y.storeId; } return !!y && JSON.stringify(x) === JSON.stringify(y); };
   for (const n of ["__Host-s", "part", "sess"]) check(`attributes identical: ${n}`, await until(() => same(n)), [await a.get(n), await b.get(n)]);
+  await twins("Chrome", a, [b], "tw.test");
 
   await a.set({ url: "https://accounts.google.com/", name: "SID", value: "g" }); await a.set({ url: "https://x.sec.test/", name: "cf_clearance", value: "g" }); await sleep(2500);
   check("excluded site and bot-check cookies stay local", !(await b.get("SID")).length && !(await b.get("cf_clearance")).length);
@@ -246,6 +264,7 @@ async function firefox(S: (n: string) => string) {
   for (const n of ["__Host-c", "c-sess", "c-lax", "__Secure-f", "f-sess", "f-none"]) check(`attributes survive Chrome ⇄ Firefox: ${n}`, await until(() => same(n)), [await c.get(n), await f.get(n)]);
   await sleep(2000);
   check("partitioned cookies stay in their browser", !(await f.get("c-part", true)).length && !(await c.get("f-part")).length && (await c.get("c-part")).length === 1);
+  await twins("Firefox and Chrome", f, [c], "tw2.test");
   check("Firefox container cookies stay in Firefox", !(await c.get("f-cont")).length);
 
   // exclusions, both ways
