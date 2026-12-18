@@ -163,6 +163,7 @@ async function doSet(x: Br, sp: Spec, v: Val | null) {
   return true;
 }
 const refused: any[] = [], runErrors: string[] = [], harness: string[] = [];
+let kills = 0;
 
 // --- the run ------------------------------------------------------------------------------------------------------------
 const all: Br[] = [];
@@ -313,6 +314,15 @@ async function soak() {
       const sp = pickOne(specs.filter(s => forBrowser(x, s))); const v = randVal(sp); v.exp = Math.round(Date.now() / 1000 + 5 + int(20)); await doSet(x, sp, v);
     }
     } catch (e) { harness.push(`${el()} ${x.name}: ${String(e).slice(0, 120)}`); log("harness error (op skipped):", String(e).slice(0, 120)); }
+    // Chrome stops an extension's service worker whenever it likes; here sometimes right after a change
+    if (x.kind === "chrome" && x.b && chance(0.05)) {
+      const wait = int(1500); await sleep(wait);
+      await x.b.cmd("ServiceWorker.stopAllWorkers", {}, x.b.page).catch(() => {});
+      const at = Date.now(); kills++;
+      // a change whose event the stopped worker had not stored yet is lost: that is the risk measured here, so such
+      // changes are only held to converging, not to surviving
+      for (const l of ops.values()) for (const o of l) if (o.br === x.name && o.end > at - 1000 && o.clean) { o.clean = false; o.why = "worker stopped right after"; }
+    }
     if (i % 25 === 0) {
       const st = await Promise.all(all.filter(y => y.b).map(async y => [y.name, await status(y).catch(e => ({ error: "status failed " + e }))] as const));
       const errs = st.filter(([n, z]) => z.error && !all.find(y => y.name === n)!.offline && !outage.some(([p, q]) => Date.now() >= p && Date.now() <= q + 40_000));
@@ -321,7 +331,7 @@ async function soak() {
     }
     await sleep(gap * (0.5 + rnd()));
   }
-  log("waiting for background events"); await Promise.all(bg);
+  log(`waiting for background events (${kills} service worker stops so far)`); await Promise.all(bg);
   if (pausedBr?.paused) { pausedBr.paused = false; await pausedBr.b.msg({ do: "pause", on: false }); }
   await verify();
 }
@@ -397,20 +407,22 @@ async function verify() {
   check("every browser holds exactly the server's synced cookies", !problems.length, problems.slice(0, 25));
 
   // lost updates: a change nobody raced must be what everyone ends up with
-  const lost: any[] = [];
+  const lost: any[] = [], lostToKill: any[] = [];
   for (const [k, l] of ops) {
     if (dirty.has(k)) continue;
-    const last = l.at(-1)!; if (!last.clean) continue;
+    const last = l.at(-1)!, killed = last.why === "worker stopped right after"; if (!last.clean && !killed) continue;
     const r = srvMap.get(k), got = r?.c && (!r.c.expirationDate || r.c.expirationDate > now + 1) ? r.c.value : null;
     const want = last.val && (!last.val.exp || last.val.exp > now + 1) ? last.val.value : null;
     if (got === want) continue;
     if (!want && !got) continue;
-    lost.push({ key: k, want: want?.slice(0, 20) ?? null, server: got?.slice(0, 20) ?? (r ? (r.c ? "expired" : "deleted") : "no record"),
+    (killed ? lostToKill : lost).push({ key: k, want: want?.slice(0, 20) ?? null, server: got?.slice(0, 20) ?? (r ? (r.c ? "expired" : "deleted") : "no record"),
       ops: l.slice(-4).map(o => `${o.br}@${((o.at - T0) / 1000).toFixed(1)}${o.val ? "=" + o.val.value.slice(0, 12) : " del"}${o.why ? " (" + o.why + ")" : ""}`) });
   }
   const unclean = [...ops.values()].filter(l => !l.at(-1)!.clean).length;
   log(`model: ${ops.size} identities, ${dirty.size} raced/unpredictable, ${unclean} last changed while offline/paused/excluded`);
   check("no lost updates: the last change to each cookie wins everywhere", !lost.length, lost.slice(0, 25));
+  const atKill = [...ops.values()].filter(l => l.at(-1)!.why === "worker stopped right after").length;
+  log(`changes made just before a service worker stop: ${atKill}, of those lost: ${lostToKill.length}`, lostToKill.length ? JSON.stringify(lostToKill.slice(0, 5)) : "");
 }
 
 // --- large first sync, many tombstones ---------------------------------------------------------------------------------
