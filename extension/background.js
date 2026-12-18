@@ -12,14 +12,15 @@ const FPI = "First-party isolation is on in this Firefox (privacy.firstparty.iso
 
 // --- state -------------------------------------------------------------------
 // known: id -> {h,e} last synced state (h "x" = deleted); pending: id -> {t,c|null,d,h,e}
-// Storage keys of v1.0.0 keep their meaning; v1.1.0 only adds excludeAdd, excludeOff and errorAt; v1.2.0 adds none.
+// Storage keys of v1.0.0 keep their meaning; v1.1.0 only adds excludeAdd, excludeOff and errorAt; v1.2.0 adds none;
+// later: lastT (highest change time seen) and redo (a comparison with the server is due).
 // There is no default server: a configured install always has `server` stored, since every save() writes all of S.
 let S, B, gen = 0;   // gen changes on connect/leave, so a long poll of an old session is dropped
 let access = true, accessMsg = "";  // Firefox: host permission for all sites, which the user can take away
 const ready = (async () => {
   const stored = await chrome.storage.local.get(null);
   S = { server: "", key: "", paused: false, exclude: DEFAULT_EXCLUDE, seq: 0, known: {}, pending: {},
-    joined: false, lastOk: 0, error: "", errorAt: 0, note: "", lastT: 0, ...stored };
+    joined: false, lastOk: 0, error: "", errorAt: 0, note: "", lastT: 0, redo: false, ...stored };
   if (!Array.isArray(S.excludeAdd) || !Array.isArray(S.excludeOff)) {   // v1.0.0 stored only the full list, made from its defaults
     const { add, off } = Array.isArray(stored.exclude) ? splitExclude(stored.exclude, V1_DEFAULT_EXCLUDE) : { add: [], off: [] };
     S.excludeAdd = add; S.excludeOff = off;
@@ -286,9 +287,10 @@ async function reconcile(first, create) {
     for (const r of drop) await write(r.id, r.c, r.d);
     S.note = `On joining, ${n} sites had cookies here and in the other browsers; both sets were kept, nothing was signed out.`;
   } else for (const r of drop) S.pending[r.id] = { t: tick(), c: null, d: r.c, h: "x", sure: true };
-  S.seq = seq; S.joined = true; await ok();
+  S.seq = seq; S.joined = true; S.redo = false; await ok();
 }
-const start = () => lock(async () => { if (active()) try { await reconcile(!S.joined, false); } catch (e) { await failed(e); } })
+// Browser start, resume, sites back in sync: compare with the server. If that fails, the alarm tries again (redo).
+const start = () => lock(async () => { if (active()) try { S.redo = true; await reconcile(!S.joined, false); } catch (e) { await failed(e); } })
   .then(push).then(poll);
 
 chrome.runtime.onStartup.addListener(start);
@@ -299,7 +301,7 @@ chrome.runtime.onInstalled.addListener(start);
 chrome.alarms.get("poll").then(a => a || chrome.alarms.create("poll", { periodInMinutes: 0.5 }));
 chrome.alarms.onAlarm.addListener(async () => {
   await ready;
-  if (active() && !S.joined) return start();
+  if (active() && (!S.joined || S.redo)) return start();   // also retries a comparison that failed (server unreachable)
   if (Object.keys(S.pending).length) schedule(0);
   poll();
 });
@@ -321,13 +323,15 @@ const handlers = {
   create: ({ server }) => lock(() => connect({ server: normalizeServer(server), key: newKey() }, true)).then(push).then(() => { poll(); return view(); }),
   join: ({ code }) => lock(() => connect(parseCode(code), false)).then(push).then(() => { poll(); return view(); }),
   code: () => `${S.server}#${S.key}`,
-  pause: ({ on }) => lock(async () => { S.paused = on; await save(); badge(); }).then(() => { if (!on) start(); return view(); }),
+  pause: ({ on }) => lock(async () => { S.paused = on; if (!on) S.redo = true; await save(); badge(); }).then(() => { if (!on) start(); return view(); }),
   exclude: ({ list }) => lock(async () => {
     if (!Array.isArray(list)) throw new Error("bad list");
     const old = S.exclude, { add, off } = splitExclude(list);
     S.excludeAdd = add; S.excludeOff = off; S.exclude = effectiveExclude(add, off);
     for (const [id, p] of Object.entries(S.pending)) if (!wanted(p.c ?? p.d)) delete S.pending[id];   // newly excluded: don't send
-    await save(); return old.some(x => !S.exclude.includes(x));
+    const more = old.some(x => !S.exclude.includes(x));
+    if (more) S.redo = true;   // sites back in sync: compare them with the server (again, if that fails now)
+    await save(); return more;
   }).then(more => { if (more) start(); return view(); }),
   dismiss: () => lock(async () => { S.note = ""; await save(); return view(); }),
   leave: () => lock(async () => { Object.assign(S, { key: "", joined: false, seq: 0, known: {}, pending: {}, error: "", note: "" }); B = null; gen++; await save(); badge(); return view(); }),

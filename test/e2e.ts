@@ -374,6 +374,15 @@ async function sync() {
   check("sync: unless another browser changed that cookie meanwhile", await both("r", "a-meanwhile"), [await val(a, "r"), await val(b, "r")]);
   check("sync: a cookie deleted while paused comes back", await both("g", "old"), [await val(a, "g"), await val(b, "g")]);
 
+  // resumed, or a site taken back into sync, while the server cannot be reached: the comparison with the server must
+  // still happen once it can; it used to be dropped until the next browser start
+  await set(a, "rd.test", "rd", "old");
+  check("sync: cookies for the retry test arrive", await both("rd", "old"));
+  await b.msg({ do: "pause", on: true });
+  await set(b, "rd.test", "rd", "b-paused");
+  plug.down(); await b.msg({ do: "pause", on: false }); await sleep(2000); plug.up();
+  check("sync: resumed while the server was unreachable, the change is shared once it is back", await both("rd", "b-paused", 60000), [await val(a, "rd"), await val(b, "rd")]);
+
   // a browser that visited many sites signed out (two anonymous HttpOnly cookies each, against one for the login)
   // joins: it must not sign the others out of all of them
   const js = Array.from({ length: 6 }, (_, i) => S(`jn${i}`));
