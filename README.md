@@ -86,7 +86,7 @@ Do not expose the plain HTTP port to the internet.
 - **Risk of account flags.** The same session showing up from several browsers or IPs can trigger a re-login, a security check or, rarely, a temporary lock. Exclude important accounts (banking, email, anything you cannot afford to have flagged). Use at your own risk.
 - **Session cookies** have no expiry; they are synced while the browsers run but may be dropped by one browser on restart.
 - A site that rotates its session cookie on every request can cause a lot of sync traffic or races between browsers. Add such sites to the exclusion list.
-- Clocks: conflicts are decided by timestamps from the browsers. The server caps timestamps at 5 seconds in the future, but a browser with a wrong clock can still lose or win conflicts unfairly.
+- Clocks: conflicts are decided by timestamps from the browsers. A change a browser makes after it has taken in another browser's change always counts as the later one, whatever its clock says. Changes made in two browsers before either saw the other's are decided by the clocks: the server caps timestamps at 5 seconds in the future, but a browser whose clock is behind can lose such a conflict unfairly.
 - The server keeps at most 50,000 records per space and accepts new records after that only as updates to existing ones.
 
 ## Install the extension

@@ -350,6 +350,16 @@ async function sync() {
   await sleep(5000); plug.up();
   check("sync: a change that expired before it arrived removes the older cookie", await both("q", null, 45000), [await val(a, "q"), await val(b, "q")]);
 
+  // B's clock is 10 minutes behind: a change B makes after taking A's must still win (and reach A), not be dropped by
+  // the server as older, which left B with a value nobody else had
+  await b.sw("globalThis.clockOffset = -600000");
+  await set(a, "k1.test", "k", "from-a"); check("sync: B, clock 10 min behind, gets A's change", await both("k", "from-a"));
+  await sleep(1500); await set(b, "k1.test", "k", "from-b");
+  check("sync: B's later change wins although its clock is behind", await both("k", "from-b"), [await val(a, "k"), await val(b, "k")]);
+  await set(b, "k1.test", "k2", "b"); await sleep(1500); await b.js(`chrome.cookies.remove({ url: "http://k1.test/", name: "k2" })`);
+  check("sync: a deletion from that browser is sent after the usual hold", await until(async () => !(await val(a, "k2")) && !!(await b.store("pending")) && !Object.keys((await b.store("pending")).pending).length, 15000));
+  await b.sw("globalThis.clockOffset = 0");
+
 
   // offline for more than 2 minutes (B's clock is moved on instead of waiting): on a site the others changed meanwhile,
   // B takes their state, also for what B changed there; a cookie only B has, and B's changes elsewhere, are shared

@@ -33,6 +33,9 @@ const save = () => chrome.storage.local.set(S);
 let chain = ready;
 const lock = fn => { const r = chain.then(fn); chain = r.catch(e => console.error(e)); return r; };
 const tick = () => (S.lastT = Math.max(Date.now(), S.lastT + 1));
+// Timestamps also count past every change this browser has taken in, so its own later change wins even if its clock is behind
+// (the server keeps the record with the higher timestamp and silently drops the other). Absurd future times are ignored.
+const saw = t => { if (t > S.lastT && t < Date.now() + 86_400_000) S.lastT = t; };
 const on = () => S.key && !S.paused;
 const active = () => on() && access;
 const wanted = c => !skipName(c.name) && !excluded(c.domain, S.exclude) && !(FIREFOX && firefoxLocal(c));
@@ -67,7 +70,7 @@ chrome.cookies.onChanged.addListener(({ cookie, removed, cause }) => {
       const prev = S.pending[id], k = S.known[id];
       if (prev && !k) delete S.pending[id];           // never left this browser
       else if (!k || k.h === "x") return;
-      else S.pending[id] = { t: tick(), c: null, d: c, h: "x" };
+      else S.pending[id] = { t: tick(), c: null, d: c, h: "x", at: Date.now() };   // at: the hold runs on this clock, t may be ahead
     } else {
       const h = await B.hash(c);
       if (unchanged(S.known[id], h, c.expirationDate)) delete S.pending[id];
@@ -141,7 +144,8 @@ async function apply(recs, remoteWins = false) {
   }
   for (const { id, t, c, d } of fresh) {
     back.delete(id);
-    if (S.pending[id]?.t >= t) continue;
+    saw(t);
+    if (S.pending[id]?.t > t) continue;   // on a tie the server keeps the record it got first: this one
     await write(id, c, d);
   }
   return back;
@@ -185,7 +189,7 @@ const push = () => lock(async () => {
       for (const [id] of dels) { delete S.pending[id]; delete S.known[id]; }
       S.note = `Cookies of ${n} sites were cleared here; the other browsers kept theirs.`;
     }
-    const send = Object.entries(S.pending).filter(([, p]) => p.c || p.sure || now - p.t >= DELETE_HOLD);
+    const send = Object.entries(S.pending).filter(([, p]) => p.c || p.sure || now - (p.at ?? p.t) >= DELETE_HOLD);
     for (let i = 0; i < send.length; i += 300) {
       const part = send.slice(i, i + 300);
       await call({ since: Number.MAX_SAFE_INTEGER, changes: await Promise.all(part.map(async ([id, p]) =>
@@ -222,6 +226,7 @@ async function poll() {
 async function reconcile(first, create) {
   const { rows, seq } = await pullAll(0, B, S.server, create);
   const recs = await openRows(rows), local = await allCookies();
+  for (const r of recs) saw(r.t);
   const group = (l, f) => { const m = new Map(); for (const x of l) { const k = site(f(x)); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return m; };
   const R = group(recs.filter(r => wanted(r.c ?? r.d)), r => (r.c ?? r.d).domain), L = group(local, c => c.domain);
   for (const name of new Set([...R.keys(), ...L.keys()])) {
@@ -239,7 +244,7 @@ async function reconcile(first, create) {
     }
     for (const r of rs) {
       if (r.c && !first && !r.c.expirationDate && !mine.has(r.id)) continue; // closing the browser ended it here
-      if (!first && S.pending[r.id]?.t >= r.t) continue;  // changed here after that, but not sent before the browser closed
+      if (!first && S.pending[r.id]?.t > r.t) continue;  // changed here after that, but not sent before the browser closed
       if (!r.c && !mine.has(r.id)) { S.known[r.id] = { h: "x" }; continue; }
       await write(r.id, r.c, r.d);
     }
