@@ -1,5 +1,7 @@
 # Cookie Sync
 
+[Website](https://enrzh.github.io/cookie-sync/) · [Download](https://github.com/enrzh/cookie-sync/releases/latest)
+
 Keeps you signed in across your own Chromium browsers. Cookies are encrypted in the browser before they leave it, and stored on a small server that you run yourself.
 
 - `extension/`: Chrome extension (Manifest V3, no build step, no dependencies)

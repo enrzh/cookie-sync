@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cookie Sync: stay signed in across your own browsers</title>
+<meta name="description" content="Open-source browser extension that keeps your logins in sync between your own browsers, end-to-end encrypted, through a small server you run yourself.">
+<meta property="og:title" content="Cookie Sync">
+<meta property="og:description" content="Stay signed in across your own browsers. End-to-end encrypted, self-hosted, open source.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="icon.png">
+<meta name="theme-color" content="#14110e">
+<link rel="icon" href="icon.png" type="image/png">
+<style>
+:root{
+  --bg:#fbf8f3; --card:#ffffff; --ink:#1c1814; --soft:#5f574c; --faint:#8d8478;
+  --rule:#e6dfd3; --accent:#a8611b; --accent-ink:#ffffff; --code:#f3ede3;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root{ --bg:#14110e; --card:#1c1814; --ink:#efe9df; --soft:#a89f92; --faint:#7b7368;
+    --rule:#2e2923; --accent:#e0a35c; --accent-ink:#1a1206; --code:#231e19; }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+.wrap{max-width:58rem;margin:0 auto;padding:0 1.5rem}
+a{color:var(--accent);text-underline-offset:.18em}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+header .wrap{display:flex;align-items:center;gap:1rem;padding-top:1.2rem;padding-bottom:1.2rem}
+.brand{display:flex;align-items:center;gap:.6rem;font-weight:650;color:var(--ink);text-decoration:none;letter-spacing:-.01em}
+.brand img{width:28px;height:28px}
+header nav{margin-left:auto;display:flex;gap:1.3rem;font-size:.95rem}
+header nav a{color:var(--soft);text-decoration:none;padding:.4rem 0}
+header nav a:hover{color:var(--ink)}
+.hero{padding:4.5rem 0 3.5rem;text-align:center}
+.hero img{width:104px;height:104px}
+h1{font-size:clamp(2.1rem,6vw,3.4rem);line-height:1.08;letter-spacing:-.03em;margin:1.2rem 0 .8rem;font-weight:700}
+.lead{font-size:1.2rem;color:var(--soft);max-width:36rem;margin:0 auto 2rem}
+.cta{display:flex;gap:.8rem;justify-content:center;flex-wrap:wrap}
+.btn{display:inline-block;padding:.75rem 1.3rem;border-radius:10px;font-weight:600;text-decoration:none;border:1px solid var(--rule);color:var(--ink);background:var(--card)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn:hover{filter:brightness(1.06)}
+.note{margin-top:1.1rem;font-size:.9rem;color:var(--faint)}
+section{padding:3rem 0;border-top:1px solid var(--rule)}
+h2{font-size:1.6rem;letter-spacing:-.02em;margin:0 0 1.4rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:1rem}
+.card{background:var(--card);border:1px solid var(--rule);border-radius:14px;padding:1.3rem 1.4rem}
+.card h3{margin:0 0 .4rem;font-size:1.05rem}
+.card p{margin:0;color:var(--soft);font-size:.97rem}
+.step{color:var(--accent);font:600 .85rem var(--mono);margin-bottom:.5rem}
+.flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:.8rem;align-items:center;margin-bottom:1.6rem}
+.node{background:var(--card);border:1px solid var(--rule);border-radius:14px;padding:1rem;text-align:center}
+.node b{display:block}
+.node span{font-size:.88rem;color:var(--soft)}
+.arrow{color:var(--faint);font:500 1.3rem var(--mono)}
+@media (max-width:640px){.flow{grid-template-columns:1fr}.arrow{transform:rotate(90deg);justify-self:center}}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:10px;padding:.9rem 1.1rem;overflow-x:auto;font:400 .9rem/1.5 var(--mono);margin:.6rem 0 1rem}
+code{font-family:var(--mono);font-size:.92em;background:var(--code);padding:.1em .35em;border-radius:5px}
+pre code{background:none;padding:0}
+ol.steps{padding-left:1.3rem;margin:0}
+ol.steps li{margin-bottom:.9rem}
+ul.plain{padding-left:1.2rem;margin:0;color:var(--soft)}
+ul.plain li{margin-bottom:.5rem}
+ul.plain b{color:var(--ink)}
+footer{border-top:1px solid var(--rule);padding:2rem 0 3rem;color:var(--faint);font-size:.9rem}
+footer .wrap{display:flex;flex-wrap:wrap;gap:.6rem 1.4rem}
+footer a{color:var(--soft)}
+footer span{margin-right:auto}
+.grid.two{grid-template-columns:repeat(auto-fit,minmax(19rem,1fr))}
+@media (max-width:560px){header nav a:not(:last-child){display:none}.hero{padding:3rem 0 2.5rem}.grid.two{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <a class="brand" href="./"><img src="icon.png" alt="">Cookie Sync</a>
+    <nav>
+      <a href="#how">How it works</a>
+      <a href="#start">Get started</a>
+      <a href="https://github.com/enrzh/cookie-sync">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<div class="wrap">
+
+  <div class="hero">
+    <img src="icon.png" alt="Cookie Sync icon" width="104" height="104">
+    <h1>Stay signed in across<br>your own browsers</h1>
+    <p class="lead">Sign in once. Cookie Sync carries the login to your other browsers, end-to-end encrypted, through a small server you run yourself.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/enrzh/cookie-sync/releases/latest">Download the extension</a>
+      <a class="btn" href="https://github.com/enrzh/cookie-sync">View on GitHub</a>
+    </div>
+    <p class="note">Free and open source (MIT). No account, no telemetry, no hosted service.</p>
+  </div>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <div class="flow">
+      <div class="node"><b>Browser A</b><span>encrypts each cookie change</span></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node"><b>Your server</b><span>stores ciphertext only</span></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node"><b>Browser B, C, &hellip;</b><span>decrypt and apply it</span></div>
+    </div>
+    <div class="grid">
+      <div class="card"><div class="step">01</div><h3>One sync code</h3><p>The first browser creates a random 256-bit key. Every other browser joins by pasting that code. Any number of browsers can join.</p></div>
+      <div class="card"><div class="step">02</div><h3>Encrypted before it leaves</h3><p>Cookies are encrypted in the browser with AES-256-GCM. The server sees opaque ids, timestamps and ciphertext, never site names or sessions.</p></div>
+      <div class="card"><div class="step">03</div><h3>Both ways, in seconds</h3><p>Sign in or out in one browser and the others follow within a few seconds. The latest change wins.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Built to be careful</h2>
+    <div class="grid two">
+      <div class="card"><h3>Sensitive sites stay out</h3><p>Google, Apple, PayPal and a list of banks are never synced by default. Add your own sites in the popup, or exclude the current tab with one click.</p></div>
+      <div class="card"><h3>Clearing data stays local</h3><p>Wiping cookies in one browser does not sign you out everywhere. A normal sign-out of one site does.</p></div>
+      <div class="card"><h3>You hold the data</h3><p>The server is one file (Bun and SQLite) that runs in Docker on a home server, NAS or VPS. Back it up or delete it whenever you like.</p></div>
+      <div class="card"><h3>Pause any time</h3><p>A pause switch, a status view with the last sync and errors, and a toolbar badge when something needs attention.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Browsers</h2>
+    <ul class="plain">
+      <li><b>Works with Chromium browsers</b> from version 120: Chrome, Edge, Brave, Vivaldi, Opera, Arc and similar, on any desktop system.</li>
+      <li><b>Mix them freely.</b> A login from Chrome on one computer shows up in Brave on another.</li>
+      <li><b>Not supported:</b> Firefox, Safari, and mobile browsers.</li>
+    </ul>
+  </section>
+
+  <section id="start">
+    <h2>Get started</h2>
+    <ol class="steps">
+      <li><b>Run the server</b> on a machine that is always on. Keep it on a private network (a VPN or tailnet) or put a TLS proxy in front.
+<pre><code>git clone https://github.com/enrzh/cookie-sync
+cd cookie-sync/server
+cp .env.example .env    # set BIND_ADDR to your VPN address
+docker compose up -d</code></pre></li>
+      <li><b>Install the extension.</b> Download the zip from the <a href="https://github.com/enrzh/cookie-sync/releases/latest">latest release</a>, unpack it, open <code>chrome://extensions</code>, turn on Developer mode and choose <b>Load unpacked</b>.</li>
+      <li><b>Start syncing in one browser.</b> Open Cookie Sync, enter your server address, press <b>Start syncing</b>, then <b>Copy sync code</b>.</li>
+      <li><b>Join from every other browser.</b> Paste the code and press <b>Join</b>.</li>
+    </ol>
+    <p>Full instructions are in the <a href="https://github.com/enrzh/cookie-sync#readme">README</a>.</p>
+  </section>
+
+  <section>
+    <h2>Know the limits</h2>
+    <ul class="plain">
+      <li><b>The sync code is a master password.</b> Anyone who has it can use your synced logins. Keep it to yourself.</li>
+      <li><b>Some sites bind a session to one device.</b> Those logins will not carry over, or the site may ask you to sign in again. Exclude them.</li>
+      <li><b>Only cookies are synced.</b> Sites that keep the login in other browser storage will not follow.</li>
+      <li><b>For your own devices.</b> It is not meant for sharing accounts with other people.</li>
+    </ul>
+    <p>See the <a href="https://github.com/enrzh/cookie-sync/blob/main/SECURITY.md">security notes</a> and the <a href="https://github.com/enrzh/cookie-sync/blob/main/PRIVACY.md">privacy notes</a>.</p>
+  </section>
+
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Cookie Sync, MIT licensed</span>
+    <a href="https://github.com/enrzh/cookie-sync">GitHub</a>
+    <a href="https://aiity.de/">aiity</a>
+    <a href="https://aiity.de/impressum">Impressum</a>
+    <a href="https://aiity.de/privacy">Privacy</a>
+  </div>
+</footer>
+
+</body>
+</html>
