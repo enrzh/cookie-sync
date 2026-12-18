@@ -58,7 +58,7 @@ Never synced:
 
 Cookies that merely expire or are evicted are not shared as deletions.
 
-**Coming back online.** A browser that has been offline or asleep for more than 2 minutes first takes the other browsers' newer state, then shares its own changes. Session cookies (no expiry date) from the server are not applied after a plain browser restart if the browser no longer has them, since closing the browser ended that session.
+**Coming back online.** A browser that has been offline or asleep for more than 2 minutes first takes the other browsers' newer state, then shares its own changes. On a site another browser changed meanwhile, it takes the other browsers' cookies, also in place of its own changes there (a cookie only it has is kept and shared); its changes on other sites are shared. Session cookies (no expiry date) from the server are not applied after a plain browser restart if the browser no longer has them, since closing the browser ended that session.
 
 **Pausing and disconnecting.** Pause stops sending and receiving without forgetting the code. Disconnect forgets the code and local sync state; cookies already in the browser stay as they are. Neither deletes anything on the server.
 

@@ -126,17 +126,25 @@ async function write(id, c, d) {
     if (left.some(x => x.domain === d.domain && x.path === d.path)) await run(() => chrome.cookies.remove({ url: urlOf(d), name: d.name, ...pk }));
   }
 }
+/** Applies records; with remoteWins, returns this browser's unsent changes on the sites they touch (dropped from pending). */
 async function apply(recs, remoteWins = false) {
-  if (remoteWins) {
-    const sites = new Set(recs.map(r => site((r.c ?? r.d).domain)));
-    for (const [id, p] of Object.entries(S.pending)) if (sites.has(site((p.c ?? p.d).domain))) delete S.pending[id];
+  const fresh = [];   // what this browser doesn't have yet (not its own changes coming back)
+  for (const r of recs) {
+    if (!wanted(r.c ?? r.d)) continue;
+    const k = S.known[r.id];
+    if (!(r.c ? unchanged(k, await B.hash(r.c), r.c.expirationDate) : k?.h === "x")) fresh.push(r);
   }
-  for (const { id, t, c, d } of recs) {
-    if (!wanted(c ?? d) || S.pending[id]?.t >= t) continue;
-    const k = S.known[id];
-    if (c ? unchanged(k, await B.hash(c), c.expirationDate) : k?.h === "x") continue;
+  const back = new Map();
+  if (remoteWins) {
+    const sites = new Set(fresh.map(r => site((r.c ?? r.d).domain)));
+    for (const [id, p] of Object.entries(S.pending)) if (sites.has(site((p.c ?? p.d).domain))) { back.set(id, p); delete S.pending[id]; }
+  }
+  for (const { id, t, c, d } of fresh) {
+    back.delete(id);
+    if (S.pending[id]?.t >= t) continue;
     await write(id, c, d);
   }
+  return back;
 }
 
 async function ok() { S.lastOk = Date.now(); S.error = ""; await save(); badge(); }
@@ -152,7 +160,17 @@ function badge() {
 async function catchUp() {
   if (Date.now() - S.lastOk < GAP) return;
   const { rows, seq } = await pullAll(S.seq);
-  await apply(await openRows(rows), true);
+  const back = await apply(await openRows(rows), true);
+  // What this browser changed meanwhile on those sites follows the others too: it takes the server's copy of each such
+  // cookie. Left as it was, the change would neither be sent nor undone, and this browser would differ from all others.
+  if (back.size) {
+    const srv = new Map((await openRows((await pullAll(0)).rows)).map(r => [r.id, r]));
+    for (const [id, p] of back) {
+      const r = srv.get(id);
+      if (r) await write(id, r.c, r.d);
+      else S.pending[id] = p;   // a cookie the others never had: share it
+    }
+  }
   S.seq = seq; await ok();
 }
 

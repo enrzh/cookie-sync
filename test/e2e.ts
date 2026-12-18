@@ -350,5 +350,19 @@ async function sync() {
   await sleep(5000); plug.up();
   check("sync: a change that expired before it arrived removes the older cookie", await both("q", null, 45000), [await val(a, "q"), await val(b, "q")]);
 
+
+  // offline for more than 2 minutes (B's clock is moved on instead of waiting): on a site the others changed meanwhile,
+  // B takes their state, also for what B changed there; a cookie only B has, and B's changes elsewhere, are shared
+  for (const [h, n] of [["o1.test", "x"], ["o1.test", "y"], ["o2.test", "z"]]) await set(a, h, n, "old");
+  check("sync: cookies for the offline test arrive", await both("x", "old") && await both("y", "old") && await both("z", "old"));
+  plug.down();
+  await set(b, "o1.test", "x", "b-offline"); await set(b, "o1.test", "n", "b-new"); await set(b, "o2.test", "z", "b-offline");
+  await set(a, "o1.test", "y", "a-new");
+  await sleep(2000); await b.sw("globalThis.clockOffset = 130000"); plug.up();
+  check("sync: back after >2 min, the site the others changed is theirs", await both("y", "a-new", 45000) && await both("x", "old"), [await val(a, "x"), await val(b, "x")]);
+  check("sync: back after >2 min, a cookie only this browser has is shared", await both("n", "b-new"), [await val(a, "n"), await val(b, "n")]);
+  check("sync: back after >2 min, changes on sites nobody else touched are shared", await both("z", "b-offline"), [await val(a, "z"), await val(b, "z")]);
+  const st = [(await a.msg({ do: "status" })).ok, (await b.msg({ do: "status" })).ok];
+  check("sync: no errors, nothing pending", await until(async () => { const s = [(await a.msg({ do: "status" })).ok, (await b.msg({ do: "status" })).ok]; return s.every(x => !x.error && !x.pending); }), st);
   await a.close(); await b.close(); plug.down();
 }
