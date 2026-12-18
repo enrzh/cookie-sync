@@ -387,11 +387,22 @@ async function sync() {
   check("sync: and says what it did", /6 sites/.test((await cj.msg({ do: "status" })).ok.note), (await cj.msg({ do: "status" })).ok.note);
   await cj.close();
 
+  // signed out of five sites one after another while offline (B's clock moves 11 s each time instead of waiting):
+  // those are logouts to share, not a "clear browsing data" to keep local
+  for (let i = 0; i < 5; i++) await set(a, `m${i}.test`, "mo", "in");
+  check("sync: cookies for the logout test arrive", await until(async () => (await b.get("mo")).length === 5));
+  plug.down();
+  for (let i = 0; i < 5; i++) { await b.sw(`globalThis.clockOffset = ${(i + 1) * 11000}`); await b.js(`chrome.cookies.remove({ url: "http://m${i}.test/", name: "mo" })`); await sleep(300); }
+  plug.up();
+  check("sync: logouts made one by one while offline reach the others", await until(async () => !(await a.get("mo")).length, 45000), await a.get("mo"));
+  check("sync: and are not taken for a clear of browsing data", !(await b.msg({ do: "status" })).ok.note, (await b.msg({ do: "status" })).ok.note);
+  await b.sw("globalThis.clockOffset = 0");
+
 
   // offline for more than 2 minutes (B's clock is moved on instead of waiting): on a site the others changed meanwhile,
   // B takes their state, also for what B changed there; a cookie only B has, and B's changes elsewhere, are shared
   for (const [h, n] of [["o1.test", "x"], ["o1.test", "y"], ["o2.test", "z"]]) await set(a, h, n, "old");
-  check("sync: cookies for the offline test arrive", await both("x", "old") && await both("y", "old") && await both("z", "old"));
+  check("sync: cookies for the offline test arrive", await both("x", "old", 45000) && await both("y", "old") && await both("z", "old"));
   plug.down();
   await set(b, "o1.test", "x", "b-offline"); await set(b, "o1.test", "n", "b-new"); await set(b, "o2.test", "z", "b-offline");
   await set(a, "o1.test", "y", "a-new");

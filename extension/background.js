@@ -3,6 +3,7 @@ import { DEFAULT_EXCLUDE, V1_DEFAULT_EXCLUDE, box, effectiveExclude, excluded, f
 const GAP = 120_000;        // offline longer than this: other browsers' newer logins win
 const DELETE_HOLD = 3_000;  // wait before sharing deletions, so "clear browsing data" can be recognised
 const MASS_SITES = 5;
+const BURST = 10_000;      // deletions closer together than this count as one clean-up
 // The same files run as Chrome's service worker and as Firefox's event page (see scripts/build-firefox.ts).
 const FIREFOX = chrome.runtime.getURL("").startsWith("moz-extension:");
 const ALL = { origins: ["<all_urls>"] };
@@ -62,6 +63,7 @@ async function checkAccess() {
 
 // --- local changes -----------------------------------------------------------
 chrome.cookies.onChanged.addListener(({ cookie, removed, cause }) => {
+  const at = Date.now();   // when it happened, not when its turn in the queue comes
   if (removed && cause !== "explicit" && cause !== "expired_overwrite") return;
   lock(async () => {
     if (!active() || !S.joined || !wanted(cookie)) return;
@@ -70,7 +72,7 @@ chrome.cookies.onChanged.addListener(({ cookie, removed, cause }) => {
       const prev = S.pending[id], k = S.known[id];
       if (prev && !k) delete S.pending[id];           // never left this browser
       else if (!k || k.h === "x") return;
-      else S.pending[id] = { t: tick(), c: null, d: c, h: "x", at: Date.now() };   // at: the hold runs on this clock, t may be ahead
+      else S.pending[id] = { t: tick(), c: null, d: c, h: "x", at };   // at: hold and grouping run on this clock; t may be ahead
     } else {
       const h = await B.hash(c);
       if (unchanged(S.known[id], h, c.expirationDate)) delete S.pending[id];
@@ -183,13 +185,22 @@ const push = () => lock(async () => {
   try {
     await catchUp();
     const now = Date.now(), all = Object.entries(S.pending);
-    const dels = all.filter(([, p]) => !p.c && !p.sure);
-    const n = new Set(dels.map(([, p]) => site(p.d.domain))).size;
-    if (n >= MASS_SITES) {   // looks like "clear browsing data": keep it in this browser
-      for (const [id] of dels) { delete S.pending[id]; delete S.known[id]; }
-      S.note = `Cookies of ${n} sites were cleared here; the other browsers kept theirs.`;
+    // Deletions that came in together (each within BURST of the previous one) are one clean-up. Spread over many sites,
+    // that looks like "clear browsing data": keep it in this browser. Sign-outs one after another, also while offline,
+    // are separate and shared. A group still coming in is held back as a whole.
+    const at = p => p.at ?? p.t, held = new Set(), groups = [];
+    for (const d of all.filter(([, p]) => !p.c && !p.sure).sort((x, y) => at(x[1]) - at(y[1]))) {
+      const g = groups.at(-1);
+      if (g && at(d[1]) - at(g.at(-1)[1]) <= BURST) g.push(d); else groups.push([d]);
     }
-    const send = Object.entries(S.pending).filter(([, p]) => p.c || p.sure || now - (p.at ?? p.t) >= DELETE_HOLD);
+    for (const g of groups) {
+      const n = new Set(g.map(([, p]) => site(p.d.domain))).size;
+      if (n >= MASS_SITES) {
+        for (const [id] of g) { delete S.pending[id]; delete S.known[id]; }
+        S.note = `Cookies of ${n} sites were cleared here; the other browsers kept theirs.`;
+      } else if (now - at(g.at(-1)[1]) < DELETE_HOLD) for (const [id] of g) held.add(id);
+    }
+    const send = Object.entries(S.pending).filter(([id, p]) => p.c || p.sure || !held.has(id) && now - at(p) >= DELETE_HOLD);
     for (let i = 0; i < send.length; i += 300) {
       const part = send.slice(i, i + 300);
       const r = await call({ since: Number.MAX_SAFE_INTEGER, changes: await Promise.all(part.map(async ([id, p]) =>

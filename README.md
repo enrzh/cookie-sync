@@ -54,7 +54,7 @@ Never synced:
 **Deletions.** Signing out of a site (an explicit cookie removal) is shared, so you are signed out everywhere. Two guards exist:
 
 - Deletions are held back for 3 seconds before they are sent.
-- If cookies of 5 or more sites are removed in that window (what "clear browsing data" looks like), they are treated as a local clean-up: the deletions stay in this browser and the others keep their cookies. The popup shows a note when this happens.
+- If cookies of 5 or more sites are removed together, each within 10 seconds of the previous one (what "clear browsing data" looks like), they are treated as a local clean-up: the deletions stay in this browser and the others keep their cookies. The popup shows a note when this happens. The cleared cookies come back in this browser on its next start, or when another browser changes them, since the others still have them.
 
 Cookies that merely expire or are evicted are not shared as deletions.
 
