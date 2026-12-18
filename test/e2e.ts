@@ -360,7 +360,7 @@ async function firefox(S: (n: string) => string) {
 async function sync() {
   console.log("--- sync edge cases");
   const data = join(tmp, "sync-data"), port = 18988; mkdirSync(data);
-  await serve(SERVER, data, port);
+  let srv = await serve(SERVER, data, port);
   const plug = new Plug(18989, `http://127.0.0.1:${port}`);
   const a = new Browser("sa", 18986), b = new Browser("sb", 18987, clockCopy(join(root, "extension"), join(tmp, "ext-clock")));
   await Promise.all([a.launch(), b.launch()]);
@@ -373,6 +373,16 @@ async function sync() {
   const code = (await a.msg({ do: "code" })).ok;
   const j = await b.msg({ do: "join", code: plug.url + "#" + code.split("#")[1] }); check("sync: B joins through the proxy", j.ok?.joined, j);
   check("sync: B has A's cookie", await both("q", "start"));
+
+  // the server down for 70 s while both browsers wait in a long poll, then back on the same database and port: both
+  // directions resume within a few seconds, without reloading anything
+  await sleep(3000);
+  srv.kill(9); await srv.exited; await sleep(70_000);
+  srv = await serve(SERVER, data, port);
+  let t0 = Date.now(); await set(a, "e1.test", "sd", "a-after");
+  check("sync: after a server restart, A → B resumes at once", await both("sd", "a-after", 10_000), [await val(a, "sd"), await val(b, "sd"), Date.now() - t0]);
+  t0 = Date.now(); await set(b, "e1.test", "sd2", "b-after");
+  check("sync: after a server restart, B → A resumes at once", await until(async () => (await val(a, "sd2")) === "b-after", 10_000), [await val(a, "sd2"), Date.now() - t0]);
 
   // a record that had already run out when it arrived: the older cookie must go, not stay in this browser only
   plug.down();

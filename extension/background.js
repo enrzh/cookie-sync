@@ -99,11 +99,12 @@ function schedule(ms) {
 // --- network -----------------------------------------------------------------
 const MESSAGES = { "unknown key": "The server doesn't know this sync code", "server full": "The server accepts no new sync spaces (see MAX_SPACES)",
   unauthorized: "The server refused the sync code" };
-async function call(body, key = B, server = S.server) {
+async function call(body, key = B, server = S.server, stop) {
   let r;
+  const signal = stop ? AbortSignal.any([AbortSignal.timeout(28_000), stop]) : AbortSignal.timeout(28_000);
   try {
     r = await fetch(server + "/v1/sync", { method: "POST", body: JSON.stringify(body), cache: "no-store", credentials: "omit",
-      headers: { authorization: "Bearer " + key.token, "content-type": "application/json" }, signal: AbortSignal.timeout(28_000) });
+      headers: { authorization: "Bearer " + key.token, "content-type": "application/json" }, signal });
   } catch (e) { throw new Error(e?.name === "TimeoutError" ? "Server did not answer in time" : `Can't reach the server (${server})`); }
   if (!r.ok) {
     const e = (await r.json().catch(() => ({}))).error;
@@ -221,28 +222,40 @@ const push = () => lock(async () => {
     }
     if (Object.keys(S.pending).length) schedule(DELETE_HOLD);
     await ok();
+    if (!polling) poll();   // the server answers again: receive again too, right away
   } catch (e) { await failed(e); }
 });
 
-let polling = false;
+// Receiving: one long poll after the other. After a failure (server down or restarting) it tries again in a few seconds,
+// not only at the next alarm, so both directions resume soon after the server is back. A loop that has made no
+// progress for a while (a request that never settles) is replaced by a fresh one rather than trusted forever.
+let polling = null, polledAt = 0, retry;
+const STUCK = 90_000, RETRY = 5_000;
 async function poll() {
-  if (polling) return;
-  polling = true;
+  if (polling && Date.now() - polledAt < STUCK) return;
+  polling?.abort();
+  const run = polling = new AbortController();
+  polledAt = Date.now(); clearTimeout(retry);
+  let again = false;
   try {
     for (;;) {
       await ready;
-      if (!active() || !S.joined) return;
+      if (!active() || !S.joined || run.signal.aborted) return;
+      polledAt = Date.now();
       await lock(catchUp);
-      const g = gen, r = await call({ since: S.seq, wait: true });
+      const g = gen, r = await call({ since: S.seq, wait: true }, B, S.server, run.signal);
       await lock(async () => {
-        if (g !== gen || !active()) return;
+        if (g !== gen || !active() || run.signal.aborted) return;
         await apply(await openRows(r.changes));
         S.seq = r.seq; await ok();
       });
       if (Object.keys(S.pending).length) schedule(0);
     }
-  } catch (e) { await lock(() => failed(e)); }
-  finally { polling = false; }   // the alarm restarts it
+  } catch (e) { if (!run.signal.aborted) { again = true; await lock(() => failed(e)); } }
+  finally {
+    if (polling === run) polling = null;
+    if (again) retry = setTimeout(poll, RETRY);   // the alarm restarts it too, also after the worker was stopped
+  }
 }
 
 // --- joining and browser start ----------------------------------------------
