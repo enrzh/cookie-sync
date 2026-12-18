@@ -5,9 +5,12 @@ RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+# Build for the musl target explicitly: the static-CRT flag then applies to the server only, not to
+# proc-macros (which a static CRT cannot build).
 ENV RUSTFLAGS="-C target-feature=+crt-static"
-RUN cargo build --release --locked \
- && install -D target/release/cookie-sync-server /out/cookie-sync-server \
+RUN T="$(rustc -vV | sed -n 's/^host: //p')" \
+ && cargo build --release --locked --target "$T" \
+ && install -D "target/$T/release/cookie-sync-server" /out/cookie-sync-server \
  && mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot
