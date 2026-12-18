@@ -407,9 +407,9 @@ async function verify() {
       const kn = (await x.b.store("known")).known?.[id], pe = (await x.b.store("pending")).pending?.[id];
       const diag = { known: !kn ? "none" : kn.h === "x" ? "deleted" : r?.c && kn.h === await B.hash(r.c) ? "= server" : have && kn.h === await B.hash(have) ? "= browser" : "other", pending: pe ? (pe.c ? "set" : "del") : "none" };
       // Chrome refuses to change (not to remove) a non-Secure cookie while a Secure one of that name covers it. The
-      // extension then keeps its record of the older value ("= browser"), nothing pending, and takes the next change.
+      // extension then does not record the server's version as taken (known is not "= server"), nothing pending, and tries again later.
       const w = want ?? r?.c;   // also a change that has expired since
-      if (w && have && !w.secure && x.kind === "chrome" && diag.known === "= browser" && diag.pending === "none" && specs.some(s => s.secure && s.name === w.name && s.site === L.site(w.domain))) { excuse("refused next to a Secure namesake earlier; older value kept"); continue; }
+      if (w && !w.secure && x.kind === "chrome" && diag.known !== "= server" && diag.pending === "none" && specs.some(s => s.secure && s.name === w.name && s.site === L.site(w.domain))) { excuse("refused next to a Secure namesake earlier; older value kept"); continue; }
       problems.push({ br: x.name, key: k, site: st, server: r ? (r.c ? (want ? fmt(r.c) : "expired " + fmt(r.c).v) : "deleted") : "no record", browser: fmt(have), diag, t: r?.t && ((r.t - T0) / 1000).toFixed(1),
         ops: (ops.get(k) ?? []).slice(-4).map(o => `${o.br}@${((o.at - T0) / 1000).toFixed(1)}${o.val ? "=" + o.val.value.slice(0, 12) : " del"}${o.why ? " (" + o.why + ")" : ""}`) });
     }
