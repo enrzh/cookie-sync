@@ -57,7 +57,7 @@ const S = (h: string, p = "/") => `http://${h}:${SITE_PORT}${p}`;
 // --- browsers ------------------------------------------------------------------------------------------------------------
 type Br = {
   name: string; kind: "chrome" | "firefox"; b: any; plug: Plug; port: number; dir: string;
-  paused: boolean; offline: boolean; excluded: Set<string>; joined: boolean; restarts: number[]; massCleared: Map<string, number>;
+  paused: boolean; offline: boolean; online: number; excluded: Set<string>; joined: boolean; restarts: number[]; massCleared: Map<string, number>;
 };
 let nextPort = 19110, nextPlug = 19150;
 const LOGIN_HOSTS = Array.from({ length: 6 }, (_, i) => `l${i}.test`), ROT = "rot.test";
@@ -140,6 +140,7 @@ function record(key: string, site: string, x: Br, at: number, val: Val | null) {
   let why = "";
   if (x.paused) why = "paused";
   else if (x.offline) why = "offline >2 min";
+  else if (Date.now() - x.online < 45_000) why = "catching up after being offline";
   else if (x.excluded.has(site)) why = "excluded";
   else if (!x.joined) why = "before joining";
   else if (outage.some(([a, b]) => at >= a && at <= b + 5000)) why = "server down";
@@ -166,7 +167,7 @@ const refused: any[] = [], runErrors: string[] = [], harness: string[] = [];
 // --- the run ------------------------------------------------------------------------------------------------------------
 const all: Br[] = [];
 const mk = (name: string, kind: "chrome" | "firefox", dir: string): Br =>
-  ({ name, kind, b: null, plug: new Plug(nextPlug++, `http://127.0.0.1:${SRV_PORT}`), port: 0, dir, paused: false, offline: false, excluded: new Set(), joined: false, restarts: [], massCleared: new Map() });
+  ({ name, kind, b: null, plug: new Plug(nextPlug++, `http://127.0.0.1:${SRV_PORT}`), port: 0, dir, paused: false, offline: false, online: 0, excluded: new Set(), joined: false, restarts: [], massCleared: new Map() });
 let code = "", key = "";
 const box = async () => L.box(key);
 async function api(body: any) {
@@ -248,7 +249,7 @@ async function soak() {
       if (ev === "restart-firefox" && f) await restart(f);
       if (ev === "offline") {
         const x = pickOne(members().filter(x => !x.paused)); x.offline = true; x.plug.down(); log(`offline ${x.name} for 130 s`);
-        bg.push(sleep(130_000).then(() => { x.plug.up(); x.offline = false; log(`online ${x.name}`); }));
+        bg.push(sleep(130_000).then(() => { x.plug.up(); x.offline = false; x.online = Date.now(); log(`online ${x.name}`); }));
       }
       if (ev === "server-restart") { log("server restart"); const t = Date.now(); await serverDown(); await sleep(1500); await serverUp(); outage.push([t, Date.now()]); }
       if (ev === "server-outage") {
@@ -279,10 +280,11 @@ async function soak() {
         log(`burst: ${burstSpecs.length} cookies from ${xs.map(x => x.name)} at once (${Date.now() - at} ms)`);
       }
       if (ev === "bulk-delete") {   // and later, all of them deleted in one browser: 3 sites, under the mass-clear threshold
-        const x = pickOne(members().filter(x => !x.paused && !x.offline)), at = Date.now();
-        await x.b.js(`Promise.all(${JSON.stringify(burstSpecs.map(sp => setArgs(sp, null)))}.map(o => chrome.cookies.set(o)))`);
-        for (const sp of burstSpecs) { dirty.delete(sp.key); record(sp.key, sp.site, x, at, null); }
-        log(`bulk delete of ${burstSpecs.length} cookies in ${x.name}`);
+        const cand = members().filter(x => !x.paused && !x.offline && Date.now() - x.online > 45_000); if (!cand.length) continue;
+        const x = pickOne(cand), at = Date.now();
+        const had: string[] = await x.b.js(`Promise.all(${JSON.stringify(burstSpecs.map(sp => setArgs(sp, null)))}.map(async o => { const l = await chrome.cookies.getAll({ url: o.url, name: o.name }); await chrome.cookies.set(o); return l.some(c => c.domain === new URL(o.url).hostname && c.path === o.path) ? o.url + "|" + o.name : null; }))`);
+        for (const sp of burstSpecs) if (had.includes(`http://${sp.host}${sp.path}|${sp.name}`)) { dirty.delete(sp.key); record(sp.key, sp.site, x, at, null); }
+        log(`bulk delete of ${had.filter(Boolean).length} cookies in ${x.name}`);
       }
     }
 
@@ -382,6 +384,8 @@ async function verify() {
       if (want && !have && !want.expirationDate && x.restarts.some(t => t > (r.t ?? 0) - 5000)) { excuse("session cookie gone after a restart"); continue; }
       if (want && !have && x.massCleared.has(L.site(want.domain)) && r.t < x.massCleared.get(L.site(want.domain))!) { excuse("cleared in this browser (mass-clear guard)"); continue; }
       if (!want && have && have.expirationDate && have.expirationDate < now + 3) { excuse("expiring right now"); continue; }
+      // a browser refuses a non-Secure cookie while it has a Secure one of that name over it ("leave secure cookies alone")
+      if (want && !have && !want.secure && list.some((c: any) => c.name === want.name && c.secure && L.site(c.domain) === L.site(want.domain) && (want.path.startsWith(c.path) || c.path.startsWith(want.path)))) { excuse("refused next to a Secure namesake"); continue; }
       const [dom, path, name, top] = JSON.parse(k), id = await B.id({ domain: dom, path, name, ...(top ? { partitionKey: { topLevelSite: top, hasCrossSiteAncestor: false } } : {}) });
       const kn = (await x.b.store("known")).known?.[id], pe = (await x.b.store("pending")).pending?.[id];
       const diag = { known: !kn ? "none" : kn.h === "x" ? "deleted" : r?.c && kn.h === await B.hash(r.c) ? "= server" : have && kn.h === await B.hash(have) ? "= browser" : "other", pending: pe ? (pe.c ? "set" : "del") : "none" };
@@ -464,6 +468,6 @@ async function limits() {
   for (let i = 30; i < 60; i++) await a.b.set({ url: `http://lim${i % 5}.test/`, name: "c" + i, value: "1", expirationDate: exp });
   await sleep(6000);
   const nb = await b.b.js(`chrome.cookies.getAll({}).then(l => l.filter(c => c.domain.endsWith("test")).length)`), sa = await status(a);
-  log(`a has 60 cookies, b got ${nb}; a reports error=${JSON.stringify(sa.error)} pending=${sa.pending}`);
-  check("when the server is full, the browser says so", nb === 60 || !!sa.error, { b: nb, a: sa.error });
+  log(`a has 60 cookies, b got ${nb}; a reports error=${JSON.stringify(sa.error)} note=${JSON.stringify(sa.note)} pending=${sa.pending}`);
+  check("when the server is full, the browser says so", nb === 60 || /server is full/.test(sa.note), { b: nb, a: sa.error, note: sa.note });
 }
