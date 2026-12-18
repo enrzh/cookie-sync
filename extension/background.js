@@ -223,6 +223,14 @@ async function poll() {
 }
 
 // --- joining and browser start ----------------------------------------------
+// Changed here while nothing watched (sync paused, add-on not loaded) and not elsewhere since it was last synced: the
+// local cookie is the newer one, so it is kept and shared rather than replaced by the older synced copy.
+async function keep(r, c) {
+  const k = S.known[r.id], h = await B.hash(c);
+  if (!k || k.h === h || k.h !== (r.c ? await B.hash(r.c) : "x")) return false;
+  S.pending[r.id] = { t: tick(), c, h, e: c.expirationDate };
+  return true;
+}
 async function reconcile(first, create) {
   const { rows, seq } = await pullAll(0, B, S.server, create);
   const recs = await openRows(rows), local = await allCookies();
@@ -236,7 +244,8 @@ async function reconcile(first, create) {
     if (!live.length || (first && localWins(ls, live.map(r => r.c)))) {
       for (const [id, c] of mine) {
         const gone = rs.find(r => r.id === id && !r.c);
-        if (gone && !first) { await write(id, null, gone.d); continue; }  // logged out elsewhere while we were closed
+        // logged out elsewhere while we were closed (unless it was already gone here and has come back since)
+        if (gone && !first && S.known[id]?.h !== "x") { await write(id, null, gone.d); continue; }
         S.pending[id] = { t: tick(), c, h: await B.hash(c), e: c.expirationDate };
       }
       for (const r of live) if (!mine.has(r.id)) S.pending[r.id] = { t: tick(), c: null, d: r.c, h: "x", sure: true };
@@ -246,6 +255,7 @@ async function reconcile(first, create) {
       if (r.c && !first && !r.c.expirationDate && !mine.has(r.id)) continue; // closing the browser ended it here
       if (!first && S.pending[r.id]?.t > r.t) continue;  // changed here after that, but not sent before the browser closed
       if (!r.c && !mine.has(r.id)) { S.known[r.id] = { h: "x" }; continue; }
+      if (!first && mine.has(r.id) && await keep(r, mine.get(r.id))) continue;
       await write(r.id, r.c, r.d);
     }
     const ids = new Set(rs.map(r => r.id));

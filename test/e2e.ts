@@ -360,6 +360,19 @@ async function sync() {
   check("sync: a deletion from that browser is sent after the usual hold", await until(async () => !(await val(a, "k2")) && !!(await b.store("pending")) && !Object.keys((await b.store("pending")).pending).length, 15000));
   await b.sw("globalThis.clockOffset = 0");
 
+  // changed while sync was paused (or the add-on not loaded): on resume the change is kept and shared, unless another
+  // browser changed the same cookie meanwhile; it used to be replaced by the older synced copy, signing you out
+  for (const n of ["p", "r", "g"]) await set(a, "p1.test", n, "old");
+  check("sync: cookies for the pause test arrive", await both("p", "old") && await both("r", "old") && await both("g", "old"));
+  await b.msg({ do: "pause", on: true });
+  await set(b, "p1.test", "p", "b-paused"); await set(b, "p1.test", "r", "b-paused"); await set(a, "p1.test", "r", "a-meanwhile");
+  await sleep(1500);
+  await b.js(`chrome.cookies.remove({ url: "http://p1.test/", name: "g" })`);   // deleted while paused: comes back (as after "clear on exit")
+  await sleep(1000); await b.msg({ do: "pause", on: false });
+  check("sync: a change made while paused survives resume and is shared", await both("p", "b-paused"), [await val(a, "p"), await val(b, "p")]);
+  check("sync: unless another browser changed that cookie meanwhile", await both("r", "a-meanwhile"), [await val(a, "r"), await val(b, "r")]);
+  check("sync: a cookie deleted while paused comes back", await both("g", "old"), [await val(a, "g"), await val(b, "g")]);
+
 
   // offline for more than 2 minutes (B's clock is moved on instead of waiting): on a site the others changed meanwhile,
   // B takes their state, also for what B changed there; a cookie only B has, and B's changes elsewhere, are shared
