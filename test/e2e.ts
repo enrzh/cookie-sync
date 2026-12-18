@@ -6,7 +6,7 @@
 import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import * as L from "../extension/lib.js";
-import { Browser, Firefox, buildFirefox, env, firefoxBin, root, sleep, until } from "./browsers.ts";
+import { Browser, Firefox, Plug, buildFirefox, clockCopy, env, firefoxBin, root, sleep, until } from "./browsers.ts";
 const tmp = env.tmp = realpathSync(mkdtempSync("/tmp/cookie-sync-"));
 const VERSION = (await Bun.file(join(root, "extension/manifest.json")).json()).version;
 let fails = 0;
@@ -33,9 +33,11 @@ const app = Bun.serve({ port: 18993, hostname: "127.0.0.1", fetch(q) {
 } });
 
 try {
-  if (process.env.ONLY !== "firefox") await chromeOnly();   // ONLY=firefox: just the Chrome and Firefox part, while working on it
-  if (firefoxBin) await firefox(S);
-  else console.log("SKIP Firefox (not installed; set FIREFOX to its binary)");
+  const only = process.env.ONLY;   // ONLY=firefox or ONLY=sync: just that part, while working on it
+  if (!only) await chromeOnly();
+  if (!firefoxBin) console.log("SKIP Firefox (not installed; set FIREFOX to its binary)");
+  else if (!only || only === "firefox") await firefox(S);
+  if (!only || only === "sync") await sync();
   if (process.env.OLD_EXT && process.env.OLD_SERVER) await compat(S);
   else console.log("SKIP compatibility with an older release (set OLD_EXT and OLD_SERVER)");
 } catch (e) { fails++; console.error(e); }
@@ -321,4 +323,32 @@ async function firefox(S: (n: string) => string) {
   const e = [(await c.msg({ do: "status" })).ok, (await f.msg({ do: "status" })).ok];
   check("no errors in Chrome or Firefox", e.every(s => !s.error && !s.pending), e);
   await f.close(); await c.close(); srv.kill();
+}
+
+// Sync edge cases between two Chromes: B reaches the server through a proxy that can be unplugged, and runs a copy of
+// the extension whose clock the test can move.
+async function sync() {
+  console.log("--- sync edge cases");
+  const data = join(tmp, "sync-data"), port = 18988; mkdirSync(data);
+  await serve(join(root, "server/server.ts"), data, port);
+  const plug = new Plug(18989, `http://127.0.0.1:${port}`);
+  const a = new Browser("sa", 18986), b = new Browser("sb", 18987, clockCopy(join(root, "extension"), join(tmp, "ext-clock")));
+  await Promise.all([a.launch(), b.launch()]);
+  const exp = () => Math.round(Date.now() / 1000 + 5e6);
+  const val = async (br: Browser, name: string) => (await br.get(name))[0]?.value ?? null;
+  const both = (name: string, v: string | null, ms = 15000) => until(async () => (await val(a, name)) === v && (await val(b, name)) === v, ms);
+  const set = (br: Browser, host: string, name: string, value: string, e = exp()) => br.set({ url: `http://${host}/`, name, value, expirationDate: e });
+  await set(a, "e1.test", "q", "start");
+  const c = await a.msg({ do: "create", server: `http://127.0.0.1:${port}` }); check("sync: A starts", c.ok?.joined, c);
+  const code = (await a.msg({ do: "code" })).ok;
+  const j = await b.msg({ do: "join", code: plug.url + "#" + code.split("#")[1] }); check("sync: B joins through the proxy", j.ok?.joined, j);
+  check("sync: B has A's cookie", await both("q", "start"));
+
+  // a record that had already run out when it arrived: the older cookie must go, not stay in this browser only
+  plug.down();
+  await set(a, "e1.test", "q", "short", Math.round(Date.now() / 1000 + 3));
+  await sleep(5000); plug.up();
+  check("sync: a change that expired before it arrived removes the older cookie", await both("q", null, 45000), [await val(a, "q"), await val(b, "q")]);
+
+  await a.close(); await b.close(); plug.down();
 }

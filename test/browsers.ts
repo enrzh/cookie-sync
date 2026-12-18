@@ -1,6 +1,6 @@
 // Real browsers for the end-to-end and soak tests: Chrome for Testing through the DevTools protocol, Firefox through
 // WebDriver BiDi. Shared by test/e2e.ts and test/soak.ts.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
@@ -39,6 +39,33 @@ export class Browser {
   async close() { await this.cmd("Browser.close").catch(() => {}); await this.proc.exited; }
   store(k: string | null = null) { return this.js(`chrome.storage.local.get(${JSON.stringify(k)})`); }
   badge() { return this.js("chrome.action.getBadgeText({})"); }
+  /** Evaluates in the extension's service worker (woken first). */
+  async sw(x: string) {
+    await this.msg({ do: "status" });
+    const t = (await this.cmd("Target.getTargets")).targetInfos.find((t: any) => t.type === "service_worker" && t.url.startsWith(`chrome-extension://${this.ext}/`));
+    return this.js(x, (await this.cmd("Target.attachToTarget", { targetId: t.targetId, flatten: true })).sessionId);
+  }
+}
+/** A copy of the extension whose clock the test can move: `await browser.sw("globalThis.clockOffset = -600000")`. */
+export function clockCopy(src: string, dest: string) {
+  cpSync(src, dest, { recursive: true });
+  writeFileSync(join(dest, "clock.js"), "const now = Date.now;\nDate.now = () => now() + (globalThis.clockOffset ?? 0);\n");
+  writeFileSync(join(dest, "background.js"), `import "./clock.js";\n` + readFileSync(join(dest, "background.js"), "utf8"));
+  return dest;
+}
+/** A proxy to the sync server that can be unplugged, to take one browser offline. */
+export class Plug {
+  srv: any = null;
+  constructor(public port: number, public target: string) { this.up(); }
+  get url() { return `http://127.0.0.1:${this.port}`; }
+  up() {
+    const target = this.target;
+    this.srv = Bun.serve({ port: this.port, hostname: "127.0.0.1", idleTimeout: 60, async fetch(q) {
+      try { return await fetch(target + new URL(q.url).pathname, { method: q.method, headers: q.headers, body: q.method === "POST" ? await q.arrayBuffer() : undefined, signal: q.signal }); }
+      catch { return new Response("upstream down", { status: 502 }); }
+    } });
+  }
+  down() { this.srv?.stop(true); this.srv = null; }
 }
 
 // Firefox through WebDriver BiDi (no Node, no geckodriver). The extension is installed as a temporary add-on, like

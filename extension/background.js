@@ -111,11 +111,13 @@ const openRows = async rows => (await Promise.all(rows.map(async r => {
 
 async function write(id, c, d) {
   delete S.pending[id];
+  // A cookie that ran out before it got here is a deletion: the older one must not stay in this browser only.
+  if (c && !alive(c)) { d = c; c = null; }
   S.known[id] = c ? { h: await B.hash(c), e: c.expirationDate } : { h: "x" };
   // A browser may refuse a cookie, also by throwing at once (unknown property or value): skip it, never stall the sync on it.
   const run = f => Promise.resolve().then(f).catch(() => {});
-  if (c && alive(c)) await run(() => chrome.cookies.set(setArgs(c)));
-  else if (!c) {
+  if (c) await run(() => chrome.cookies.set(setArgs(c)));
+  else {
     // cookies.remove() takes the cookies of that name the URL would get: in Chrome all of them, also the parent domain's
     // and those of other paths, which would then be shared as deletions too. Expiring exactly this cookie takes only it.
     const pk = d.partitionKey ? { partitionKey: d.partitionKey } : {};
