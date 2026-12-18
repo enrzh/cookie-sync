@@ -270,6 +270,10 @@ async function reconcile(first, create) {
       if (r.c && !first && !r.c.expirationDate && !mine.has(r.id)) continue; // closing the browser ended it here
       if (!first && S.pending[r.id]?.t > r.t) continue;  // changed here after that, but not sent before the browser closed
       if (!r.c && !mine.has(r.id)) { S.known[r.id] = { h: "x" }; continue; }
+      if (r.c && alive(r.c) && mine.has(r.id)) {   // already the same here: rewriting thousands of cookies at every start is slow
+        const l = mine.get(r.id), h = await B.hash(r.c);
+        if (unchanged({ h: await B.hash(l), e: l.expirationDate }, h, r.c.expirationDate)) { delete S.pending[r.id]; S.known[r.id] = { h, e: r.c.expirationDate }; continue; }
+      }
       if (!first && mine.has(r.id) && await keep(r, mine.get(r.id))) continue;
       await write(r.id, r.c, r.d);
     }
