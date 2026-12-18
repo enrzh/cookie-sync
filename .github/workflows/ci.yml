@@ -8,15 +8,54 @@ permissions:
   contents: read
 
 jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+
   unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags: the server tests also run the Bun server of v1.2.0 on the same database
+      - uses: dtolnay/rust-toolchain@stable
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.x
       - run: bun install
+      # builds the server with cargo build --release, then runs it
       - run: bun run test:unit
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t cookie-sync-server server
+      - name: Run it with the hardening of docker-compose.yaml
+        run: |
+          mkdir data && sudo chown 1000:1000 data
+          docker run -d --name cs -u 1000:1000 --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true -v "$PWD/data:/data" -p 127.0.0.1:8092:8080 cookie-sync-server
+          for i in $(seq 30); do curl -fs http://127.0.0.1:8092/alive && break; sleep 1; done
+          test "$(curl -fs http://127.0.0.1:8092/alive)" = ok
+          docker exec cs /cookie-sync-server --health
+          test -f data/sync.db
+          docker stop -t 5 cs
+          docker logs cs | grep -q "cookie-sync on 0.0.0.0:8080 (max 1 sync space)"
+      - name: docker-compose.yaml is valid
+        run: docker compose -f server/docker-compose.yaml config -q
 
   manifest:
     runs-on: ubuntu-latest

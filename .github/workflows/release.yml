@@ -8,7 +8,37 @@ permissions:
   contents: write
 
 jobs:
+  # Static Linux binaries of the server (musl), cross-compiled in the cross-rs containers.
+  server:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+      - name: Build
+        working-directory: server
+        run: cross build --release --locked --target ${{ matrix.target }}
+      - name: Check and pack
+        run: |
+          bin="server/target/${{ matrix.target }}/release/cookie-sync-server"
+          file "$bin"
+          file "$bin" | grep -Eq "static-pie linked|statically linked"
+          if [ "${{ matrix.target }}" = x86_64-unknown-linux-musl ]; then "$bin" --version; fi
+          name="cookie-sync-server-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          mkdir "$name" && cp "$bin" LICENSE "$name/"
+          tar -czf "$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.target }}
+          path: cookie-sync-server-*.tar.gz
+
   release:
+    needs: server
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,9 +57,15 @@ jobs:
       # Unsigned. Release Firefox loads it only as a temporary add-on; see "Install in Firefox" in the README.
       - name: Build and zip the Firefox version
         run: bun scripts/build-firefox.ts dist/firefox --zip "cookie-sync-firefox-${GITHUB_REF_NAME}.zip"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: server-*
+          merge-multiple: true
+      - name: Checksums
+        run: sha256sum cookie-sync-*.zip cookie-sync-server-*.tar.gz > SHA256SUMS
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "cookie-sync-extension-${GITHUB_REF_NAME}.zip" "cookie-sync-firefox-${GITHUB_REF_NAME}.zip" \
+          gh release create "$GITHUB_REF_NAME" cookie-sync-*.zip cookie-sync-server-*.tar.gz SHA256SUMS \
             --title "$GITHUB_REF_NAME" --generate-notes
