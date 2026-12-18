@@ -11,7 +11,7 @@
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as L from "../extension/lib.js";
-import { Browser, Firefox, env, firefoxBin, root, sleep, until } from "./browsers.ts";
+import { Browser, Firefox, Plug, env, firefoxBin, root, sleep, until } from "./browsers.ts";
 import { firefoxManifest } from "../scripts/build-firefox.ts";
 
 const SEED = Number(process.env.SEED ?? Math.floor(Math.random() * 2 ** 31));
@@ -33,27 +33,15 @@ const SRV_PORT = 19100, SITE_PORT = 19101, DATA = join(tmp, "data"); mkdirSync(D
 // a snapshot of the extension, so editing it during a run changes nothing (EXT_DIR: test another copy, e.g. an older release)
 const EXT = join(tmp, "ext"); cpSync(process.env.EXT_DIR ?? join(root, "extension"), EXT, { recursive: true });
 const EXT_FF = join(tmp, "ext-firefox"); cpSync(EXT, EXT_FF, { recursive: true });
+const SERVER = join(tmp, "server.ts"); cpSync(process.env.SERVER_FILE ?? join(root, "server/server.ts"), SERVER);
 writeFileSync(join(EXT_FF, "manifest.json"), JSON.stringify(firefoxManifest(JSON.parse(readFileSync(join(EXT, "manifest.json"), "utf8"))), null, 2));
 let srv: any = null;
 async function serverUp(extra: Record<string, string> = {}) {
-  srv = Bun.spawn(["bun", join(root, "server/server.ts")], { env: { ...process.env, DATA_DIR: DATA, PORT: String(SRV_PORT), HOST: "127.0.0.1", ...extra }, stdout: "ignore", stderr: "inherit" });
+  srv = Bun.spawn(["bun", SERVER], { env: { ...process.env, DATA_DIR: DATA, PORT: String(SRV_PORT), HOST: "127.0.0.1", ...extra }, stdout: "ignore", stderr: "inherit" });
   env.procs.push(srv);
   if (!(await until(() => fetch(`http://127.0.0.1:${SRV_PORT}/alive`).then(r => r.ok, () => false), 8000))) throw new Error("server did not start");
 }
 async function serverDown() { srv.kill(); await srv.exited; srv = null; }
-class Plug {
-  srv: any = null;
-  constructor(public port: number) { this.up(); }
-  get url() { return `http://127.0.0.1:${this.port}`; }
-  up() {
-    this.srv = Bun.serve({ port: this.port, hostname: "127.0.0.1", idleTimeout: 60, async fetch(q) {
-      const u = new URL(q.url);
-      try { return await fetch(`http://127.0.0.1:${SRV_PORT}${u.pathname}`, { method: q.method, headers: q.headers, body: q.method === "POST" ? await q.arrayBuffer() : undefined, signal: q.signal }); }
-      catch { return new Response("upstream down", { status: 502 }); }
-    } });
-  }
-  down() { this.srv.stop(true); this.srv = null; }
-}
 const sessions = new Set<string>();
 let rotN = 0;
 const site = Bun.serve({ port: SITE_PORT, hostname: "127.0.0.1", fetch(q) {
@@ -178,7 +166,7 @@ const refused: any[] = [], runErrors: string[] = [], harness: string[] = [];
 // --- the run ------------------------------------------------------------------------------------------------------------
 const all: Br[] = [];
 const mk = (name: string, kind: "chrome" | "firefox", dir: string): Br =>
-  ({ name, kind, b: null, plug: new Plug(nextPlug++), port: 0, dir, paused: false, offline: false, excluded: new Set(), joined: false, restarts: [], massCleared: new Map() });
+  ({ name, kind, b: null, plug: new Plug(nextPlug++, `http://127.0.0.1:${SRV_PORT}`), port: 0, dir, paused: false, offline: false, excluded: new Set(), joined: false, restarts: [], massCleared: new Map() });
 let code = "", key = "";
 const box = async () => L.box(key);
 async function api(body: any) {
