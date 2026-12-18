@@ -88,6 +88,8 @@ Do not expose the plain HTTP port to the internet.
 - A site that rotates its session cookie on every request can cause a lot of sync traffic or races between browsers. Add such sites to the exclusion list.
 - Clocks: conflicts are decided by timestamps from the browsers. A change a browser makes after it has taken in another browser's change always counts as the later one, whatever its clock says. Changes made in two browsers before either saw the other's are decided by the clocks: the server caps timestamps at 5 seconds in the future, but a browser whose clock is behind can lose such a conflict unfairly.
 - The server keeps at most 50,000 records per space (`MAX_ROWS`). Records are never removed: every cookie that was ever synced, and every deletion, keeps one, so a space only grows. When it is full, changes to cookies it already has still sync, but new cookies do not; the extension shows a note saying so. Raise `MAX_ROWS`, or start over as described under [Reset](#reset).
+- A browser can refuse a cookie another browser accepted: Chrome refuses a non-Secure cookie while a Secure one of the same name covers it, some characters (Firefox accepts a tab in a value, Chrome does not), and more than 180 cookies for one site. Such a cookie is skipped in that browser without a message, which keeps its previous cookie of that name until the next change.
+- Cookies removed by "clear browsing data", by a cookie cleaner that clears many sites at once, or by "delete cookies on exit" come back from the other browsers on the next start or the next change elsewhere. A cleaner that removes one site at a time is taken for sign-outs, which are shared.
 
 ## Install the extension
 
@@ -190,9 +192,12 @@ If the code leaked, also sign out of the affected sites (or change passwords whe
 bun run test:unit   # pure functions: crypto, cookie identity, filters
 bun run test:e2e    # two real browser profiles, the real extension and server
 bun run test        # both
+bun run test:soak   # randomized convergence test, several minutes (not part of test)
 ```
 
 The end-to-end test launches Chrome for Testing (or Chromium) headless with `--load-extension`. Branded Google Chrome no longer allows that flag, so you need a Chrome for Testing build. Point `CHROME` at the binary, or let the test find one installed with `agent-browser`. If Firefox is installed (or `FIREFOX` points at its binary), it also runs a headless Firefox next to Chrome, driven through WebDriver BiDi, and checks sync in both directions; without Firefox that part prints `SKIP`. It uses local ports 18985 to 19003 and a temporary profile directory. Set `SYNC_SERVER=http://your-server:8092` to test against an existing server (this creates a space on it). Set `OLD_EXT` and `OLD_SERVER` to the extension folder and `server.ts` of an older release to also run the compatibility checks. It is not run in CI because the hosted runners do not provide such a browser.
+
+The soak test (`test/soak.ts`) runs two Chrome profiles, Firefox if present, and a browser that joins late, all on one sync code, through random cookie changes, logins, races, bursts, mass clears, pauses, exclusions, restarts, a browser offline for over two minutes, a server restart and outage, and stopped service workers. After a quiet period it checks that every browser holds the server's cookies (apart from documented exceptions), that no change nobody raced was lost, that nothing is pending or failing, that the server holds no plaintext and that nothing loops. It prints its seed; `SEED=` replays a run, `OPS=` and `MINUTES=` set its size, `SKEW_MS=` runs one profile with a wrong clock, `FIREFOX=none` leaves Firefox out. `MODE=bulk` measures a first sync of 3,000 cookies and 20,000 old records, `MODE=limits` a full server. It uses local ports 19100 to 19199.
 
 For Chrome there is no build step: edit `extension/` and press reload on `chrome://extensions`. For Firefox run `bun run build:firefox` and press Reload on the add-on in `about:debugging`.
 

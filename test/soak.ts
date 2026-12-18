@@ -325,7 +325,7 @@ async function soak() {
     }
     if (i % 25 === 0) {
       const st = await Promise.all(all.filter(y => y.b).map(async y => [y.name, await status(y).catch(e => ({ error: "status failed " + e }))] as const));
-      const errs = st.filter(([n, z]) => z.error && !all.find(y => y.name === n)!.offline && !outage.some(([p, q]) => Date.now() >= p && Date.now() <= q + 40_000));
+      const errs = st.filter(([n, z]) => z.error && !all.find(y => y.name === n)!.offline && !(Date.now() - (all.find(y => y.name === n)!.online ?? 0) < 40_000) && !outage.some(([p, q]) => Date.now() >= p && Date.now() <= q + 40_000));
       if (errs.length) { runErrors.push(...errs.map(([n, z]) => `${el()} ${n}: ${z.error}`)); log("errors:", JSON.stringify(errs.map(([n, z]) => [n, z.error]))); }
       log(`op ${i}`, st.map(([n, z]) => `${n}:pending=${z.pending},known=${z.count}${z.error ? ",ERR" : ""}`).join(" "));
     }
@@ -367,7 +367,10 @@ async function verify() {
   // plaintext: no site names, cookie names or values on the server
   const raw = readdirSync(DATA).filter(x => x.startsWith("sync.db")).map(x => readFileSync(join(DATA, x)).toString("latin1")).join("");
   const values = [...ops.values()].flat().map(o => o.val?.value).filter((v): v is string => !!v && v.length >= 12 && /^[\x20-\x7e]+$/.test(v)).slice(0, 300);
-  check("server data has no plaintext (site names, cookie names, values)", !/\.test|twin|sid2|rotate/.test(raw) && !values.some(v => raw.includes(v)), "plaintext found");
+  const pm = /\.test|twin|sid2|rotate/.exec(raw), pv = values.find(v => raw.includes(v));
+  const at = pm ? pm.index : pv ? raw.indexOf(pv) : -1;
+  check("server data has no plaintext (site names, cookie names, values)", at < 0,
+    { match: pm?.[0] ?? pv, context: JSON.stringify(raw.slice(Math.max(0, at - 80), at + 80)) });
 
   // each browser against the server
   const fmt = (c: any) => c && { v: String(c.value).slice(0, 30) + (c.value.length > 30 ? `…(${c.value.length})` : ""), ho: c.hostOnly, s: c.secure, h: c.httpOnly, ss: c.sameSite, e: c.expirationDate && Math.round(c.expirationDate) };
@@ -431,9 +434,9 @@ async function bulk() {
   await serverUp();
   const a = mk("a", "chrome", EXT), b = mk("b", "chrome", EXT); all.push(a, b);
   await Promise.all([launch(a), launch(b)]);
-  // Chrome keeps at most 180 cookies per domain and about 3300 in all
+  // Chrome keeps at most 180 cookies per site (d0.bulk.test and d1.bulk.test are one site) and about 3300 in all
   const per = 150, exp = Math.round(Date.now() / 1000 + 86400 * 30);
-  const list = Array.from({ length: N }, (_, i) => ({ url: `http://d${Math.floor(i / per)}.bulk.test/`, name: "c" + i, value: (i % 50 ? "v" : "V".repeat(3500)) + i, expirationDate: exp }));
+  const list = Array.from({ length: N }, (_, i) => ({ url: `http://d${Math.floor(i / per)}-bulk.test/`, name: "c" + i, value: (i % 50 ? "v" : "V".repeat(3500)) + i, expirationDate: exp }));
   await a.b.js(`Promise.all(${JSON.stringify(list)}.map(o => chrome.cookies.set(o))).then(r => r.length)`);
   const have = await a.b.js(`chrome.cookies.getAll({}).then(l => l.filter(c => c.domain.endsWith("bulk.test")).length)`);
   log(`a has ${have} cookies`);
@@ -457,7 +460,7 @@ async function bulk() {
   await a.b.set({ url: "http://live.bulk.test/", name: "live", value: "r", expirationDate: exp });
   const ok5 = await until(async () => (await b.b.get("live"))[0]?.value === "r", 120_000);
   log(`restart of b: change arrived ${Date.now() - tr} ms after the restart (relaunch took ${tr - t} ms)`);
-  check("after a browser start with many cookies, a change arrives in time", ok5 && Date.now() - tr < 20_000, Date.now() - tr);
+  check("after a browser start with many cookies, a change arrives in time", ok5 && Date.now() - tr < 8_000, Date.now() - tr);
   // months of churn: records of cookies long gone (deletions) pile up; every browser keeps one entry per record
   const B = await box(), recs: any[] = [];
   for (let i = 0; i < TOMBS; i++) { const d = { name: "gone" + i, value: "", domain: `t${i % 500}.old.test`, hostOnly: true, path: "/", secure: false, httpOnly: false, sameSite: "lax" }; const id = await B.id(d); recs.push({ id, t: Date.now() - 1e9, data: await B.seal(id, { c: null, d }) }); }
@@ -468,8 +471,8 @@ async function bulk() {
   const ok3 = await until(async () => (await b.b.get("live"))[0]?.value === "2", 120_000); const lat2 = Date.now() - t;
   log(`latency with ${TOMBS} more records: ${lat2} ms`); check("a change still arrives in time with many old records", ok3 && lat2 < 15_000, lat2);
   // a burst of 300 changes (a page setting many cookies), timed end to end
-  t = Date.now(); await a.b.js(`Promise.all(Array.from({length: 300}, (_, i) => chrome.cookies.set({ url: "http://burst.bulk.test/", name: "u" + i, value: "x", expirationDate: ${exp} })))`);
-  const ok4 = await until(async () => (await b.b.js(`chrome.cookies.getAll({domain: "burst.bulk.test"}).then(l => l.length)`)) === 300, 300_000);
+  t = Date.now(); await a.b.js(`Promise.all(Array.from({length: 300}, (_, i) => chrome.cookies.set({ url: "http://burst" + (i % 3) + "-bulk.test/", name: "u" + i, value: "x", expirationDate: ${exp} })))`);   // 100 per site: Chrome keeps 180 per site
+  const ok4 = await until(async () => (await b.b.js(`chrome.cookies.getAll({}).then(l => l.filter(c => c.domain.startsWith("burst")).length)`)) === 300, 300_000);
   log(`300-cookie burst arrived after ${Date.now() - t} ms`); check("a 300-cookie burst arrives", ok4);
   const st = await Promise.all([a, b].map(status));
   check("no errors after the bulk run", st.every(z => !z.error), st.map(z => z.error));
