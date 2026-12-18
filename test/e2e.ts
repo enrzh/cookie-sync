@@ -175,6 +175,33 @@ async function chromeOnly() {
   await d.close();
   await b.go(S("back") + "/login"); check("live login B→A", await until(async () => (await a.go(S("back"))) === "IN"));
   await b.go(S("live") + "/logout"); check("logout in B removes it in A", await until(async () => !(await a.get("sid")).some((c: any) => c.domain === "live.test")));
+  // clear one site with the popup's button: deleted here and in the other browsers, other sites untouched
+  {
+    await a.go(S("clr") + "/login");
+    for (let i = 0; i < 6; i++) await a.set({ url: `http://s${i}.clr.test/`, name: "c" + i, value: "1", expirationDate: Date.now() / 1000 + 3600 });
+    await a.set({ url: "http://clr.test/", name: "_ga", value: "track" });
+    const onB = async () => (await b.js(`chrome.cookies.getAll({domain:"clr.test"})`)).length;
+    await until(async () => (await onB()) >= 7);
+    const otherB = (await b.js(`chrome.cookies.getAll({})`)).filter((c: any) => !c.domain.endsWith("clr.test")).length;
+    await a.go(S("clr"));
+    const [t] = await a.js(`chrome.tabs.query({url:"http://clr.test/*"})`);
+    const pop = await a.open(`chrome-extension://${a.ext}/popup.html?tab=${t.id}`);
+    check("popup: shows the open site and its cookies", await until(async () => /^clr\.test$/.test(await a.js(`document.getElementById("site-name").textContent`, pop)) &&
+      /^8 cookies · synced$/.test(await a.js(`document.getElementById("site-meta").textContent`, pop))), await a.js(`document.getElementById("site-meta").textContent`, pop));
+    await a.js(`document.getElementById("clear").click()`, pop);
+    check("popup: Clear asks first and says it signs out everywhere", await until(async () => /other synced browsers/.test(await a.js(`document.getElementById("clear-confirm").hidden ? "" : document.getElementById("clear-text").textContent`, pop))));
+    await a.js(`document.getElementById("clear-go").click()`, pop);
+    check("popup: Clear deletes all cookies of the site here", await until(async () => (await a.js(`chrome.cookies.getAll({domain:"clr.test"})`)).length === 0 &&
+      /^Deleted 8 cookies of clr\.test/.test(await a.js(`document.getElementById("cleared-text").textContent`, pop))), await a.js(`document.getElementById("cleared-text").textContent`, pop));
+    const t0 = Date.now();
+    check("cleared site is deleted in the other browser", await until(async () => (await onB()) === 0, 15000), await b.js(`chrome.cookies.getAll({domain:"clr.test"})`));
+    console.log("     took ms", Date.now() - t0);
+    check("clearing one site leaves other sites alone", (await b.js(`chrome.cookies.getAll({})`)).filter((c: any) => !c.domain.endsWith("clr.test")).length >= otherB);
+    check("clearing one site is not taken for clear browsing data", !(await a.msg({ do: "status" })).ok.note);
+    const bad = await a.msg({ do: "clearSite", site: "com" });
+    check("clearSite refuses something that isn't a site", /Not a website/.test(bad.error ?? ""), bad);
+    await a.cmd("Target.closeTarget", { targetId: (await a.cmd("Target.getTargets")).targetInfos.find((x: any) => x.url.includes("popup.html?tab="))?.targetId }).catch(() => {});
+  }
 
   const exp = Date.now() / 1000 + 5e6;
   await a.set({ url: "https://x.sec.test/", name: "__Host-s", value: "ü=;1", secure: true, httpOnly: true, sameSite: "strict", path: "/", expirationDate: exp }).catch(() => {});
@@ -200,10 +227,10 @@ async function chromeOnly() {
   await b.js(`window.confirm=()=>true; document.getElementById("leave").click()`); check("popup: disconnect shows setup", await until(() => b.js(`!document.getElementById("setup").hidden`)));
   await b.js(`document.getElementById("code").value=${JSON.stringify(code)}; document.getElementById("join").click()`);
   check("popup: join shows status", await until(() => b.js(`!document.getElementById("main").hidden && /^In sync/.test(document.getElementById("msg").textContent)`)), await b.js("document.getElementById('msg').textContent"));
-  if (process.env.SHOT) { const r = await b.cmd("Page.captureScreenshot", { clip: { x: 0, y: 0, width: 330, height: 330, scale: 2 } }, b.page); await Bun.write(process.env.SHOT, Buffer.from(r.data, "base64")); }
+  if (process.env.SHOT) { const r = await b.cmd("Page.captureScreenshot", { clip: { x: 0, y: 0, width: 340, height: 520, scale: 2 } }, b.page); await Bun.write(process.env.SHOT, Buffer.from(r.data, "base64")); }
   const st = (await b.msg({ do: "status" })).ok; check("no errors reported", st.error === "" && st.pending === 0, st);
-  check("popup: status view shows server and synced cookies", await until(() => b.js(`document.getElementById("s-server").textContent === ${JSON.stringify(url)} && +document.getElementById("s-count").textContent > 0 && document.getElementById("s-last").textContent === "just now"`)),
-    await b.js(`document.querySelector("dl").innerText`));
+  check("popup: status view shows server and synced cookies", await until(() => b.js(`document.getElementById("s-server").textContent === ${JSON.stringify(url)} && +document.getElementById("s-count").textContent.replace(/\D/g, "") > 0 && document.getElementById("s-last").textContent === "now"`)),
+    await b.js(`document.querySelector(".stats").innerText`));
 
   // pause: nothing comes in while paused, it catches up on resume
   await b.js(`document.getElementById("pause").click()`);

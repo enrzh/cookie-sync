@@ -1,4 +1,4 @@
-import { DEFAULT_EXCLUDE, V1_DEFAULT_EXCLUDE, box, effectiveExclude, excluded, firefoxLocal, localWins, newKey, normalizeServer, parseCode, pick, setArgs, site, skipName, splitExclude, unchanged, urlOf } from "./lib.js";
+import { DEFAULT_EXCLUDE, V1_DEFAULT_EXCLUDE, box, cleanSite, effectiveExclude, excluded, firefoxLocal, localWins, newKey, normalizeServer, parseCode, pick, setArgs, site, skipName, splitExclude, unchanged, urlOf } from "./lib.js";
 
 const GAP = 120_000;        // offline longer than this: other browsers' newer logins win
 const DELETE_HOLD = 3_000;  // wait before sharing deletions, so "clear browsing data" can be recognised
@@ -58,8 +58,13 @@ async function checkAccess() {
 }
 
 // --- local changes -----------------------------------------------------------
+// Sites the user just cleared with the popup's button: their deletions are meant, so they skip the wait and the
+// "clear browsing data" guard below.
+const clearing = new Map();   // site -> until (ms)
+const cleared = domain => (clearing.get(site(domain)) ?? 0) > Date.now();
 chrome.cookies.onChanged.addListener(({ cookie, removed, cause }) => {
   if (removed && cause !== "explicit" && cause !== "expired_overwrite") return;
+  const sure = removed && cleared(cookie.domain);
   lock(async () => {
     if (!active() || !S.joined || !wanted(cookie)) return;
     const c = pick(cookie), id = await B.id(c);
@@ -67,14 +72,14 @@ chrome.cookies.onChanged.addListener(({ cookie, removed, cause }) => {
       const prev = S.pending[id], k = S.known[id];
       if (prev && !k) delete S.pending[id];           // never left this browser
       else if (!k || k.h === "x") return;
-      else S.pending[id] = { t: tick(), c: null, d: c, h: "x" };
+      else S.pending[id] = { t: tick(), c: null, d: c, h: "x", ...(sure ? { sure } : {}) };
     } else {
       const h = await B.hash(c);
       if (unchanged(S.known[id], h, c.expirationDate)) delete S.pending[id];
       else S.pending[id] = { t: tick(), c, h, e: c.expirationDate };
     }
     await save();
-    schedule(removed ? DELETE_HOLD + 100 : 800);
+    schedule(sure ? 300 : removed ? DELETE_HOLD + 100 : 800);
   });
 });
 let timer, due = Infinity;
@@ -252,7 +257,31 @@ async function connect({ server, key }, create) {
   Object.assign(S, { server, key, paused: false, joined: false, seq: 0, known: {}, pending: {}, error: "", note: "" }); B = b; gen++;
   await save(); await reconcile(true, create);
 }
+// --- clear one site (popup) ---------------------------------------------------
+// All cookies of a site in this browser, synced or not (tracking and excluded ones too), including partitioned ones.
+// Firefox: the default cookie store only, as everywhere else; firstPartyDomain null includes first-party-isolated ones.
+const checkSite = x => {
+  const s = cleanSite(x ?? "");
+  if (!s || site(s) !== s || (!s.includes(".") && s !== "localhost")) throw new Error("Not a website");
+  return s;
+};
+const siteCookies = async s => (await chrome.cookies.getAll({ domain: s, partitionKey: {}, ...(FIREFOX ? { firstPartyDomain: null } : {}) }))
+  .filter(c => site(c.domain) === s);
+const removeArgs = c => ({ url: urlOf(c), name: c.name, storeId: c.storeId, ...(c.partitionKey ? { partitionKey: c.partitionKey } : {}),
+  ...(FIREFOX ? { firstPartyDomain: c.firstPartyDomain ?? "" } : {}) });
+async function clearSite(s) {
+  const list = await siteCookies(s);
+  clearing.set(s, Date.now() + 15_000);
+  let removed = 0, failed = 0;
+  for (const c of list) {
+    try { (await chrome.cookies.remove(removeArgs(c))) ? removed++ : failed++; } catch { failed++; }
+  }
+  const synced = active() && S.joined && !excluded(s, S.exclude);
+  return { removed, failed, synced, paused: !!S.key && S.paused && !excluded(s, S.exclude) };
+}
 const handlers = {
+  siteInfo: async ({ site: x }) => ({ count: (await siteCookies(checkSite(x))).length }),
+  clearSite: ({ site: x }) => clearSite(checkSite(x)),
   status: () => checkAccess().then(view),
   create: ({ server }) => lock(() => connect({ server: normalizeServer(server), key: newKey() }, true)).then(push).then(() => { poll(); return view(); }),
   join: ({ code }) => lock(() => connect(parseCode(code), false)).then(push).then(() => { poll(); return view(); }),

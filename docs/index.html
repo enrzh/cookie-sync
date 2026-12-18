@@ -70,6 +70,7 @@ footer a{color:var(--soft)}
 footer span{margin-right:auto}
 .grid.two{grid-template-columns:repeat(auto-fit,minmax(19rem,1fr))}
 @media (max-width:560px){header nav a:not(:last-child){display:none}.hero{padding:3rem 0 2.5rem}.grid.two{grid-template-columns:1fr}}
+.shots{display:flex;gap:18px;justify-content:center;flex-wrap:wrap;margin:18px 0 6px}.shots img{width:300px;max-width:100%;height:auto;border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.18)}
 </style>
 </head>
 <body>
@@ -98,6 +99,15 @@ footer span{margin-right:auto}
     </div>
     <p class="note">Free and open source (MIT). No account, no telemetry, no hosted service.</p>
   </div>
+
+  <section id="popup">
+    <h2>One click away</h2>
+    <p>The popup shows whether you're in sync and the website you're on. <b>Clear cookies</b> signs you out of that site in every synced browser at once; <b>Never sync</b> keeps a site in one browser.</p>
+    <div class="shots">
+      <img src="popup-light.png" alt="Cookie Sync popup in light mode: In sync, the open website with 13 cookies, Clear cookies and Never sync buttons, sync numbers" width="340" height="465">
+      <img src="popup-clear-dark.png" alt="Cookie Sync popup in dark mode asking to confirm deleting the cookies of the open website" width="340" height="550">
+    </div>
+  </section>
 
   <section id="how">
     <h2>How it works</h2>

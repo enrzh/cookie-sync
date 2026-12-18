@@ -60,6 +60,8 @@ Cookies that merely expire or are evicted are not shared as deletions.
 
 **Coming back online.** A browser that has been offline or asleep for more than 2 minutes first takes the other browsers' newer state, then shares its own changes. Session cookies (no expiry date) from the server are not applied after a plain browser restart if the browser no longer has them, since closing the browser ended that session.
 
+**Clearing one site.** The popup shows the website of the open tab with its number of cookies. **Clear cookies** deletes all of that site's cookies in this browser after a confirmation; if the site is synced, your other browsers delete them too, so it signs you out of that site everywhere. To clear a site only in one browser, put it on the exclusion list first (the site card's **Never sync** button).
+
 **Pausing and disconnecting.** Pause stops sending and receiving without forgetting the code. Disconnect forgets the code and local sync state; cookies already in the browser stay as they are. Neither deletes anything on the server.
 
 ## Security model

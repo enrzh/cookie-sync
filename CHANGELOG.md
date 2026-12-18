@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
+- New popup design: a status line with a coloured dot, the open website on a card of its own, the sync numbers at a glance, light and dark mode.
+- **Clear cookies** for the open website: the popup shows how many cookies the site has and deletes all of them (synced or not, including tracking and partitioned ones) after a confirmation. If the site is synced, your other browsers delete them too within seconds, so you are signed out there everywhere; this is not taken for "clear browsing data". Sites on the exclusion list, and browsers that aren't set up, are cleared only here.
+- The site card's **Never sync** button now also works the other way: for a site on the exclusion list it reads **Sync this site** and takes it off the list.
+- Extension storage, protocol and record format are unchanged; 1.0.0 to 1.2.0 installs keep syncing with 1.3.0.
+
+### Server
 - The sync server is now written in Rust (`server/`, built with `cargo build --release`) instead of TypeScript for Bun. It is a drop-in replacement: same HTTP API, status codes, error messages, limits and long-poll timing, same settings (`DATA_DIR`, `PORT`, `HOST`, `MAX_SPACES`, `MAX_ROWS`), and the same `sync.db`. Point it at the data directory of the Bun server and it continues where that one stopped; the Bun server of 1.2.0 also opens a database the new server wrote. Extensions 1.0.0, 1.1.0 and 1.2.0 work with it unchanged.
 - Docker Compose builds a small image from `server/Dockerfile` (static binary on a distroless base, non-root) instead of running `server.ts` in the Bun image. The health check uses `cookie-sync-server --health`, so the image needs no Bun or shell. The compose hardening is unchanged.
 - Releases include static Linux server binaries for x86_64 and arm64 (musl) next to the extension zips, with SHA-256 checksums.
