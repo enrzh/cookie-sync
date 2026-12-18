@@ -400,6 +400,10 @@ async function verify() {
       if (!want && have && have.expirationDate && have.expirationDate < now + 3) { excuse("expiring right now"); continue; }
       // a browser refuses a non-Secure cookie while it has a Secure one of that name over it ("leave secure cookies alone")
       if (want && !have && !want.secure && list.some((c: any) => c.name === want.name && c.secure && L.site(c.domain) === L.site(want.domain) && (want.path.startsWith(c.path) || c.path.startsWith(want.path)))) { excuse("refused next to a Secure namesake"); continue; }
+      // Chrome refuses to change (not to remove) a non-Secure cookie while a Secure one of that name covers it; the
+      // refused change is not retried once the Secure one is gone, so the older value stays (README: limits)
+      const w = want ?? r?.c;   // also a change that has expired since
+      if (w && have && !w.secure && x.kind === "chrome" && specs.some(s => s.secure && s.name === w.name && s.site === L.site(w.domain))) { excuse("older value kept: a change refused next to a Secure namesake earlier"); continue; }
       const [dom, path, name, top] = JSON.parse(k), id = await B.id({ domain: dom, path, name, ...(top ? { partitionKey: { topLevelSite: top, hasCrossSiteAncestor: false } } : {}) });
       const kn = (await x.b.store("known")).known?.[id], pe = (await x.b.store("pending")).pending?.[id];
       const diag = { known: !kn ? "none" : kn.h === "x" ? "deleted" : r?.c && kn.h === await B.hash(r.c) ? "= server" : have && kn.h === await B.hash(have) ? "= browser" : "other", pending: pe ? (pe.c ? "set" : "del") : "none" };

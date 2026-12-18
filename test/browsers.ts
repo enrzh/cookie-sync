@@ -10,6 +10,9 @@ export const chromeBin = process.env.CHROME ?? [...new Bun.Glob("**/Google Chrom
 export const firefoxBin = process.env.FIREFOX === "none" ? "" : process.env.FIREFOX ??
   ["/Applications/Firefox.app/Contents/MacOS/firefox"].find(f => existsSync(f)) ?? Bun.which("firefox") ?? "";
 export const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** A browser that never answers fails the call after 2 minutes instead of hanging the test. */
+const late = (cb: Map<number, any>, id: number, method: string, no: (e: Error) => void) =>
+  setTimeout(() => { if (cb.delete(id)) no(new Error(method + ": no answer in 120 s")); }, 120_000).unref?.();
 export const until = async (f: () => Promise<boolean>, ms = 12000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await sleep(250); } return false; };
 /** Where profiles go, and every process started, so the caller can kill them all. */
 export const env = { tmp: "", procs: [] as any[] };
@@ -29,7 +32,7 @@ export class Browser {
     await until(async () => { const t = (await this.cmd("Target.getTargets")).targetInfos.find((t: any) => t.type === "service_worker" && t.url.startsWith(`chrome-extension://${this.ext}/`)); return !!t; }) || console.log("extension worker not seen");
     this.page = await this.open(`chrome-extension://${this.ext}/popup.html`); this.tab = await this.open("about:blank");
   }
-  cmd(method: string, params: any = {}, sessionId?: string): Promise<any> { const id = ++this.id; return new Promise((ok, no) => { this.cb.set(id, (m: any) => m.error ? no(new Error(method + ": " + m.error.message)) : ok(m.result)); this.ws.send(JSON.stringify({ id, method, params, sessionId })); }); }
+  cmd(method: string, params: any = {}, sessionId?: string): Promise<any> { const id = ++this.id; return new Promise((ok, no) => { this.cb.set(id, (m: any) => m.error ? no(new Error(method + ": " + m.error.message)) : ok(m.result)); this.ws.send(JSON.stringify({ id, method, params, sessionId })); late(this.cb, id, method, no); }); }
   async open(u: string) { const { targetId } = await this.cmd("Target.createTarget", { url: u }); await sleep(500); return (await this.cmd("Target.attachToTarget", { targetId, flatten: true })).sessionId; }
   async js(x: string, s = this.page) { const r = await this.cmd("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true }, s); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; }
   msg(o: any) { return this.js(`chrome.runtime.sendMessage(${JSON.stringify(o)})`); }
@@ -107,7 +110,7 @@ export class Firefox {
     await until(() => this.js("document.readyState === 'complete'").catch(() => false));
     this.tab = (await this.cmd("browsingContext.create", { type: "tab", background: true })).context;
   }
-  cmd(method: string, params: any = {}): Promise<any> { const id = ++this.id; return new Promise((ok, no) => { this.cb.set(id, (m: any) => m.type === "error" ? no(new Error(method + ": " + m.message)) : ok(m.result)); this.ws.send(JSON.stringify({ id, method, params })); }); }
+  cmd(method: string, params: any = {}): Promise<any> { const id = ++this.id; return new Promise((ok, no) => { this.cb.set(id, (m: any) => m.type === "error" ? no(new Error(method + ": " + m.message)) : ok(m.result)); this.ws.send(JSON.stringify({ id, method, params })); late(this.cb, id, method, no); }); }
   async eval(x: string, target: any) {
     const r = await this.cmd("script.evaluate", { expression: `(async () => JSON.stringify(await (${x})))()`, target, awaitPromise: true });
     if (r.type === "exception") throw new Error(r.exceptionDetails.text);
