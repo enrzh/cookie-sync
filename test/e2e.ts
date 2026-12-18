@@ -75,6 +75,15 @@ try {
   check("site only B had reaches A", await until(async () => (await a.go(S("three"))) === "IN"));
 
   let t = Date.now(); await a.go(S("live") + "/login"); check("live login A→B", await until(async () => (await b.go(S("live"))) === "IN")); console.log("     took ms", Date.now() - t);
+  // a third browser: any number of browsers can share one code
+  const d = new Browser("d", 18997); await d.launch();
+  const j3 = await d.msg({ do: "join", code }); check("third browser joins", j3.ok?.joined, j3.error ?? j3);
+  check("third browser gets the existing login", await until(async () => (await d.go(S("live"))) === "IN"));
+  await d.go(S("three") + "/login");
+  check("login in the third browser reaches the other two", await until(async () => (await a.go(S("three"))) === "IN" && (await b.go(S("three"))) === "IN"));
+  await a.go(S("three") + "/logout");
+  check("logout reaches the other two", await until(async () => (await b.go(S("three"))) === "OUT" && (await d.go(S("three"))) === "OUT"));
+  await d.close();
   await b.go(S("back") + "/login"); check("live login B→A", await until(async () => (await a.go(S("back"))) === "IN"));
   await b.go(S("live") + "/logout"); check("logout in B removes it in A", await until(async () => !(await a.get("sid")).some((c: any) => c.domain === "live.test")));
 
