@@ -2,12 +2,15 @@
 // Wire format, key derivation and record layout are frozen: browsers on older versions must keep syncing.
 
 // Google binds sessions to the device and manages Chrome's own sign-in; copying them logs you out everywhere.
-export const DEFAULT_EXCLUDE = [
+// The default list of v1.0.0 and v1.1.0. Frozen: a v1.0.0 install stored the full list, and is migrated against this one.
+export const V1_DEFAULT_EXCLUDE = [
   "google.com", "google.de", "youtube.com", "gmail.com", "apple.com", "icloud.com",
   "paypal.com", "trading212.com", "elster.de", "sparkasse.de", "ing.de", "dkb.de", "n26.com",
   "commerzbank.de", "deutsche-bank.de", "postbank.de", "comdirect.de", "consorsbank.de",
   "revolut.com", "wise.com", "volksbank.de", "localhost", "127.0.0.1",
 ];
+// Mozilla accounts sign Firefox itself in (Firefox Sync), as Google does for Chrome.
+export const DEFAULT_EXCLUDE = [...V1_DEFAULT_EXCLUDE, "firefox.com", "mozilla.org", "mozilla.com"];
 
 // Tracking cookies, and bot-check cookies that are only valid for the browser that earned them.
 const SKIP = /^(_ga|_gid|_gat|_gcl_|_fbp|_fbc|__utm|_hj|_clck|_clsk|__gads|__gpi|IDE$|cf_clearance|__cf_bm|_cfuvid|cf_chl|datadome|_abck|bm_|ak_bmsc|_px|aws-waf-token|incap_ses|visid_incap|nlbi_|reese84)/i;
@@ -27,10 +30,10 @@ export const cleanSite = x => String(x).trim().toLowerCase().replace(/^[a-z]+:\/
 /** Effective list = defaults the user didn't remove + the user's own additions. */
 export const effectiveExclude = (add = [], off = []) =>
   [...new Set([...DEFAULT_EXCLUDE.filter(x => !off.includes(x)), ...add])];
-/** Split an edited list into what it adds to and removes from the defaults. */
-export function splitExclude(list) {
+/** Split an edited list into what it adds to and removes from the defaults (`base`: the defaults it was made from). */
+export function splitExclude(list, base = DEFAULT_EXCLUDE) {
   const l = [...new Set(list.map(cleanSite).filter(Boolean))];
-  return { add: l.filter(x => !DEFAULT_EXCLUDE.includes(x)), off: DEFAULT_EXCLUDE.filter(x => !l.includes(x)) };
+  return { add: l.filter(x => !base.includes(x)), off: base.filter(x => !l.includes(x)) };
 }
 export const excluded = (domain, list) => {
   const d = domain.replace(/^\./, "").toLowerCase();
@@ -44,6 +47,10 @@ export const pick = c => {
   if (c.partitionKey?.topLevelSite) o.partitionKey = c.partitionKey;
   return o;
 };
+/** Firefox cookies that stay in Firefox: other cookie stores (containers, private windows), first-party isolated cookies,
+ *  and partitioned cookies (Total Cookie Protection partitions every third-party cookie; Chrome has no counterpart, and
+ *  Firefox can't recreate Chrome's partition keys exactly, so the record ids would differ). Works on cookies and records. */
+export const firefoxLocal = c => !!(c.partitionKey || c.firstPartyDomain || (c.storeId && c.storeId !== "firefox-default"));
 export const ident = c => JSON.stringify([c.domain, c.path, c.name, c.partitionKey?.topLevelSite ?? "",
   c.partitionKey?.hasCrossSiteAncestor ?? false]);
 export const urlOf = c => `${c.secure ? "https" : "http"}://${c.domain.replace(/^\./, "")}${c.path}`;

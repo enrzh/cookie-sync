@@ -1,32 +1,59 @@
-import { DEFAULT_EXCLUDE, box, effectiveExclude, excluded, localWins, newKey, normalizeServer, parseCode, pick, setArgs, site, skipName, splitExclude, unchanged, urlOf } from "./lib.js";
+import { DEFAULT_EXCLUDE, V1_DEFAULT_EXCLUDE, box, effectiveExclude, excluded, firefoxLocal, localWins, newKey, normalizeServer, parseCode, pick, setArgs, site, skipName, splitExclude, unchanged, urlOf } from "./lib.js";
 
 const GAP = 120_000;        // offline longer than this: other browsers' newer logins win
 const DELETE_HOLD = 3_000;  // wait before sharing deletions, so "clear browsing data" can be recognised
 const MASS_SITES = 5;
+// The same files run as Chrome's service worker and as Firefox's event page (see scripts/build-firefox.ts).
+const FIREFOX = chrome.runtime.getURL("").startsWith("moz-extension:");
+const ALL = { origins: ["<all_urls>"] };
+const NO_ACCESS = "Cookie Sync has no access to websites. Open the popup and press Allow access.";
+const FPI = "First-party isolation is on in this Firefox (privacy.firstparty.isolate). Cookie Sync can't sync cookies there.";
 
 // --- state -------------------------------------------------------------------
 // known: id -> {h,e} last synced state (h "x" = deleted); pending: id -> {t,c|null,d,h,e}
-// Storage keys of v1.0.0 keep their meaning; v1.1.0 only adds excludeAdd, excludeOff and errorAt.
+// Storage keys of v1.0.0 keep their meaning; v1.1.0 only adds excludeAdd, excludeOff and errorAt; v1.2.0 adds none.
 // There is no default server: a configured install always has `server` stored, since every save() writes all of S.
 let S, B, gen = 0;   // gen changes on connect/leave, so a long poll of an old session is dropped
+let access = true, accessMsg = "";  // host permission for all sites; Firefox lets the user take it away (Chrome too, as "site access")
 const ready = (async () => {
+  const stored = await chrome.storage.local.get(null);
   S = { server: "", key: "", paused: false, exclude: DEFAULT_EXCLUDE, seq: 0, known: {}, pending: {},
-    joined: false, lastOk: 0, error: "", errorAt: 0, note: "", lastT: 0, ...(await chrome.storage.local.get(null)) };
-  if (!Array.isArray(S.excludeAdd) || !Array.isArray(S.excludeOff)) {   // v1.0.0 stored only the full list
-    const { add, off } = splitExclude(Array.isArray(S.exclude) ? S.exclude : DEFAULT_EXCLUDE);
+    joined: false, lastOk: 0, error: "", errorAt: 0, note: "", lastT: 0, ...stored };
+  if (!Array.isArray(S.excludeAdd) || !Array.isArray(S.excludeOff)) {   // v1.0.0 stored only the full list, made from its defaults
+    const { add, off } = Array.isArray(stored.exclude) ? splitExclude(stored.exclude, V1_DEFAULT_EXCLUDE) : { add: [], off: [] };
     S.excludeAdd = add; S.excludeOff = off;
   }
   S.exclude = effectiveExclude(S.excludeAdd, S.excludeOff);   // new defaults of later versions apply too
   if (S.key) try { B = await box(S.key); } catch (e) { S.key = ""; S.error = "Stored sync code is invalid; join again"; }
+  const e = accessMsg = await accessError();
+  access = !e;
+  if (e && S.key) S.error = e;
 })();
 const save = () => chrome.storage.local.set(S);
 let chain = ready;
 const lock = fn => { const r = chain.then(fn); chain = r.catch(e => console.error(e)); return r; };
 const tick = () => (S.lastT = Math.max(Date.now(), S.lastT + 1));
-const active = () => S.key && !S.paused;
-const wanted = c => !skipName(c.name) && !excluded(c.domain, S.exclude);
+const on = () => S.key && !S.paused;
+const active = () => on() && access;
+const wanted = c => !skipName(c.name) && !excluded(c.domain, S.exclude) && !(FIREFOX && firefoxLocal(c));
 const alive = c => !c.expirationDate || c.expirationDate > Date.now() / 1000;
-const allCookies = async () => (await chrome.cookies.getAll({ partitionKey: {} })).filter(wanted).map(pick);
+// Firefox: only the default store; firstPartyDomain null asks for all, so first-party isolation shows as an error, not as "no cookies".
+const allCookies = async () => (await chrome.cookies.getAll(FIREFOX ? { firstPartyDomain: null } : { partitionKey: {} })).filter(wanted).map(pick);
+async function accessError() {
+  if (!(await chrome.permissions.contains(ALL))) return NO_ACCESS;
+  if (FIREFOX && await chrome.cookies.getAll({ domain: "fpi-check.invalid" }).then(() => false, () => true)) return FPI;
+  return "";
+}
+// Without access the cookie calls quietly do nothing, so sync stops and says why; when access comes back, catch up.
+async function checkAccess() {
+  const e = accessMsg = await accessError(), was = access;
+  access = !e;
+  if (e && S.key && S.error !== e) await lock(() => failed(new Error(e)));
+  if (access && !was) {
+    if (S.error === NO_ACCESS || S.error === FPI) await lock(async () => { S.error = ""; await save(); badge(); });
+    start();
+  }
+}
 
 // --- local changes -----------------------------------------------------------
 chrome.cookies.onChanged.addListener(({ cookie, removed, cause }) => {
@@ -83,8 +110,10 @@ const openRows = async rows => (await Promise.all(rows.map(async r => {
 async function write(id, c, d) {
   delete S.pending[id];
   S.known[id] = c ? { h: await B.hash(c), e: c.expirationDate } : { h: "x" };
-  if (c && alive(c)) await chrome.cookies.set(setArgs(c)).catch(() => {});
-  else if (!c) await chrome.cookies.remove({ url: urlOf(d), name: d.name, ...(d.partitionKey ? { partitionKey: d.partitionKey } : {}) }).catch(() => {});
+  // A browser may refuse a cookie, also by throwing at once (unknown property or value): skip it, never stall the sync on it.
+  const run = f => Promise.resolve().then(f).catch(() => {});
+  if (c && alive(c)) await run(() => chrome.cookies.set(setArgs(c)));
+  else if (!c) await run(() => chrome.cookies.remove({ url: urlOf(d), name: d.name, ...(d.partitionKey ? { partitionKey: d.partitionKey } : {}) }));
 }
 async function apply(recs, remoteWins = false) {
   if (remoteWins) {
@@ -102,7 +131,7 @@ async function apply(recs, remoteWins = false) {
 async function ok() { S.lastOk = Date.now(); S.error = ""; await save(); badge(); }
 async function failed(e) { S.error = String(e?.message ?? e); S.errorAt = Date.now(); await save(); badge(); }
 function badge() {
-  const err = S.error && active(), off = S.key && S.paused;
+  const err = S.error && on(), off = S.key && S.paused;
   chrome.action.setBadgeText({ text: err ? "!" : off ? "off" : "" });
   chrome.action.setBadgeBackgroundColor({ color: err ? "#c33" : "#777" });
   chrome.action.setTitle({ title: err ? "Cookie Sync: " + S.error : off ? "Cookie Sync: paused" : "Cookie Sync" });
@@ -197,6 +226,8 @@ const start = () => lock(async () => { if (active()) try { await reconcile(!S.jo
   .then(push).then(poll);
 
 chrome.runtime.onStartup.addListener(start);
+chrome.permissions.onAdded.addListener(() => ready.then(checkAccess));
+chrome.permissions.onRemoved.addListener(() => ready.then(checkAccess));
 chrome.runtime.onInstalled.addListener(start);
 // Re-creating an existing alarm restarts its countdown, so only create it when missing.
 chrome.alarms.get("poll").then(a => a || chrome.alarms.create("poll", { periodInMinutes: 0.5 }));
@@ -209,17 +240,18 @@ chrome.alarms.onAlarm.addListener(async () => {
 ready.then(() => { badge(); poll(); });
 
 // --- popup -------------------------------------------------------------------
-const view = () => ({ server: S.server, configured: !!S.key, joined: S.joined, paused: S.paused, exclude: S.exclude, lastOk: S.lastOk,
+const view = () => ({ access, accessMsg, needsGrant: accessMsg === NO_ACCESS, server: S.server, configured: !!S.key, joined: S.joined, paused: S.paused, exclude: S.exclude, lastOk: S.lastOk,
   error: S.error, errorAt: S.errorAt, note: S.note, count: Object.values(S.known).filter(k => k.h !== "x").length,
   pending: Object.keys(S.pending).length, excludeAdded: S.excludeAdd, excludeRemoved: S.excludeOff });
 async function connect({ server, key }, create) {
+  if (!access) throw new Error(accessMsg || NO_ACCESS);
   const b = await box(key);
   await call({ since: Number.MAX_SAFE_INTEGER, create }, b, server);   // throws if wrong or unreachable
   Object.assign(S, { server, key, paused: false, joined: false, seq: 0, known: {}, pending: {}, error: "", note: "" }); B = b; gen++;
   await save(); await reconcile(true, create);
 }
 const handlers = {
-  status: () => view(),
+  status: () => checkAccess().then(view),
   create: ({ server }) => lock(() => connect({ server: normalizeServer(server), key: newKey() }, true)).then(push).then(() => { poll(); return view(); }),
   join: ({ code }) => lock(() => connect(parseCode(code), false)).then(push).then(() => { poll(); return view(); }),
   code: () => `${S.server}#${S.key}`,

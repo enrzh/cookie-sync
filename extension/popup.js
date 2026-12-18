@@ -15,6 +15,8 @@ const ago = t => {
 let v, here;
 function show(s) {
   v = s; $("setup").hidden = s.configured; $("main").hidden = !s.configured;
+  $("access").hidden = !!s.access; $("grant").hidden = !s.needsGrant;
+  $("access-text").textContent = s.needsGrant ? "Cookie Sync needs access to all websites to read and write their cookies. Nothing is synced until you allow it." : s.accessMsg ?? "";
   if (!s.configured) { if (!$("server").value && s.server) $("server").value = s.server; return say(s.error ? s.error : "", !!s.error); }
   $("pause").textContent = s.paused ? "Resume sync" : "Pause sync";
   if (document.activeElement !== $("exclude")) $("exclude").value = s.exclude.join("\n");
@@ -29,7 +31,10 @@ function show(s) {
   $("note").hidden = !s.note; $("note-text").textContent = s.note;
   say(s.paused ? "Paused: nothing is sent or received" : s.error ? "Not syncing" : !s.joined ? "Connecting…" : "In sync", s.error && !s.paused);
 }
+// Firefox shows its permission prompt only for a call made directly in the click handler, so nothing may be awaited before it.
+const grant = () => chrome.permissions.request({ origins: ["<all_urls>"] });
 const on = (id, f) => $(id).addEventListener("click", async e => { e.target.disabled = true; try { await f(); } catch (x) { say(x.message, true); } finally { e.target.disabled = false; } });
+on("grant", async () => { if (!(await grant())) throw new Error("Access was not allowed"); show(await send("status")); });
 on("create", async () => { say("Uploading…"); show(await send("create", { server: $("server").value.trim() })); });
 on("join", async () => { say("Joining…"); const code = $("code").value; $("code").value = ""; show(await send("join", { code })); });
 on("copy", async () => { await navigator.clipboard.writeText(await send("code")); say("Copied. Paste it in your other browser."); });
@@ -42,4 +47,4 @@ on("leave", async () => { if (confirm("Stop syncing in this browser? Its logins 
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 try { const u = new URL(tab.url); if (/^http/.test(u.protocol)) here = site(u.hostname); } catch {}
 const refresh = () => send("status").then(show, e => say(e.message, true));
-refresh(); setInterval(() => { if (v?.configured) refresh(); }, 2000);
+refresh(); setInterval(() => { if (v?.configured || v?.access === false) refresh(); }, 2000);

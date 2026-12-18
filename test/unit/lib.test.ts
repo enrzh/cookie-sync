@@ -127,8 +127,40 @@ describe("exclusion list", () => {
     expect(off).toEqual(["paypal.com"]);
     expect(new Set(L.effectiveExclude(add, off))).toEqual(new Set([...L.DEFAULT_EXCLUDE.filter(x => x !== "paypal.com"), "example.com"]));
   });
-  test("a v1.0.0 stored list migrates without change", () => {
-    const { add, off } = L.splitExclude(L.DEFAULT_EXCLUDE);
+  test("a v1.0.0 stored list migrates without change, and later defaults apply to it", () => {
+    const { add, off } = L.splitExclude(L.V1_DEFAULT_EXCLUDE, L.V1_DEFAULT_EXCLUDE);
     expect(add).toEqual([]); expect(off).toEqual([]);
+    expect(L.effectiveExclude(add, off)).toEqual(L.DEFAULT_EXCLUDE);
+    const custom = L.splitExclude([...L.V1_DEFAULT_EXCLUDE.filter(x => x !== "paypal.com"), "custom.example"], L.V1_DEFAULT_EXCLUDE);
+    expect(custom).toEqual({ add: ["custom.example"], off: ["paypal.com"] });
+    expect(L.effectiveExclude(custom.add, custom.off)).toContain("firefox.com");
+  });
+  test("the v1 default list is frozen; Mozilla accounts are excluded by default", () => {
+    expect(L.V1_DEFAULT_EXCLUDE.length).toBe(23);
+    expect(L.V1_DEFAULT_EXCLUDE.every(x => L.DEFAULT_EXCLUDE.includes(x))).toBe(true);
+    for (const d of ["accounts.firefox.com", "addons.mozilla.org", "www.mozilla.com"]) expect(L.excluded(d, L.DEFAULT_EXCLUDE)).toBe(true);
+  });
+});
+
+describe("Firefox", () => {
+  const ff = { name: "sid", value: "abc", domain: ".example.com", hostOnly: false, path: "/", secure: true, httpOnly: true, sameSite: "lax",
+    session: false, firstPartyDomain: "", partitionKey: null, expirationDate: 2000000000.5, storeId: "firefox-default" };
+  test("a Firefox cookie gives the same record id and record fields as the same cookie in Chrome", async () => {
+    const b = await L.box(KEY);
+    expect(await b.id(ff)).toBe(V1.id);
+    expect(L.pick(ff)).toEqual({ ...C, expirationDate: 2000000000.5 });
+    expect(await b.hash(ff)).toBe(V1.hash);
+  });
+  test("cookies that stay in Firefox", () => {
+    expect(L.firefoxLocal(ff)).toBe(false);
+    expect(L.firefoxLocal(L.pick(ff))).toBe(false);
+    expect(L.firefoxLocal({ ...ff, storeId: "firefox-container-1" })).toBe(true);
+    expect(L.firefoxLocal({ ...ff, storeId: "firefox-private" })).toBe(true);
+    expect(L.firefoxLocal({ ...ff, firstPartyDomain: "example.com" })).toBe(true);
+    expect(L.firefoxLocal({ ...ff, partitionKey: { topLevelSite: "https://top.example", hasCrossSiteAncestor: true } })).toBe(true);
+    expect(L.firefoxLocal(L.pick({ ...C, partitionKey: { topLevelSite: "https://top.example", hasCrossSiteAncestor: false } }))).toBe(true);
+  });
+  test("set arguments carry no property Firefox or Chrome rejects", () => {
+    expect(Object.keys(L.setArgs(L.pick(ff))).sort()).toEqual(["domain", "expirationDate", "httpOnly", "name", "path", "sameSite", "secure", "url", "value"]);
   });
 });
