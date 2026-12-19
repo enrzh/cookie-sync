@@ -3,7 +3,7 @@
 ## 1.5.0
 
 - New: **When browsing data is cleared** in the popup. When this browser's cookies of 5 or more sites are deleted at once, choose: bring them back here at the next start (as before), keep them away from this browser until you sign in there again, or clear them in all synced browsers.
-- Fixed: a login made in another browser while this one was closed was skipped at its next start if it used a session cookie. Only session cookies this browser had itself stay gone after a restart.
+- Fixed: a login made in another browser while this one was closed was skipped at its next start if it used a session cookie. Only session cookies this browser had itself stay gone after a restart. The same flaw also lost session cookies changed elsewhere while a browser was paused or offline (the rare failure in the stress test).
 - The TypeScript compiler now checks the extension's code (`bun run check`, also in CI); nothing changes in what runs.
 - A nightly stress test runs 20 random multi-browser scenarios and the large-state test on GitHub.
 - Ready for the stores: listing texts and permission notes in `store/README.md`, a privacy policy page, and releases sign the Firefox version once Mozilla API keys are set.
