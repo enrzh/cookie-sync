@@ -486,6 +486,18 @@ async function sync() {
   const now = mine && (await SB.open(rid, mine.data)).c?.value;
   check("sync: a change the browser refused is not undone by it later", now?.length === 5000, now?.slice(0, 10));
 
+  // session cookies (no expiry) set elsewhere while this browser was paused: the comparison at resume took them for cookies
+  // the browser had lost by being closed and skipped them, so they never arrived (also same-named ones on a host and its domain)
+  const sw = async (br: Browser) => (await br.get("sw")).filter((c: any) => c.domain.replace(/^\./, "") === "sw.test").map((c: any) => `${c.hostOnly ? "h" : "d"}:${c.value}`).sort().join();
+  await a.set({ url: "http://sw.test/", name: "sw", value: "old", expirationDate: exp() });
+  check("sync: cookie for the session-cookie test arrives", await until(async () => (await sw(b)) === "h:old"));
+  await b.msg({ do: "pause", on: true });
+  await b.js(`chrome.cookies.remove({ url: "http://sw.test/", name: "sw" })`);   // lost here meanwhile (as by expiry), unknown to the extension
+  await a.set({ url: "http://sw.test/", name: "sw", value: "new-host" });
+  await a.set({ url: "http://sw.test/", domain: "sw.test", name: "sw", value: "new-domain" });
+  await sleep(2500); await b.msg({ do: "pause", on: false });
+  check("sync: session cookies changed elsewhere while paused arrive on resume", await until(async () => (await sw(b)) === "d:new-domain,h:new-host", 20000), [await sw(a), await sw(b)]);
+
   // a browser that visited many sites signed out (two anonymous HttpOnly cookies each, against one for the login)
   // joins: it must not sign the others out of all of them
   const js = Array.from({ length: 6 }, (_, i) => S(`jn${i}`));
