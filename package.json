@@ -1,6 +1,6 @@
 {
   "name": "cookie-sync",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Keeps logins in sync between your own browsers through your own server, end-to-end encrypted.",
   "license": "MIT",
