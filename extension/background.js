@@ -312,7 +312,9 @@ async function reconcile(first, create) {
       continue;
     }
     for (const r of rs) {
-      if (r.c && !first && !r.c.expirationDate && !mine.has(r.id)) continue; // closing the browser ended it here
+      // closing the browser ended it here: only a session cookie this browser already took in as it is now. A newer one (set while
+      // it was paused, offline or closed, or one it never had) is a change to take, whatever became of the older copy.
+      if (r.c && !first && !r.c.expirationDate && !mine.has(r.id) && unchanged(S.known[r.id], await B.hash(r.c), undefined)) continue;
       if (!first && S.pending[r.id]?.t > r.t) continue;  // changed here after that, but not sent before the browser closed
       if (!r.c && !mine.has(r.id)) { S.known[r.id] = { h: "x" }; continue; }
       if (r.c && alive(r.c) && mine.has(r.id)) {   // already the same here: rewriting thousands of cookies at every start is slow
