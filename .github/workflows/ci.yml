@@ -57,6 +57,17 @@ jobs:
       - name: docker-compose.yaml is valid
         run: docker compose -f server/docker-compose.yaml config -q
 
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.x
+      - run: bun install
+      # the TypeScript compiler checks the extension's JavaScript (tsconfig.json); nothing is built
+      - run: bun run check
+
   manifest:
     runs-on: ubuntu-latest
     steps:

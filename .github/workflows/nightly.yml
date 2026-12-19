@@ -1,0 +1,79 @@
+name: Nightly stress test
+
+# Randomized multi-browser stress test (test/soak.ts): 2 Chrome, 1 Firefox and a late joiner against the real server,
+# with restarts, outages, offline phases, races and bulk changes. 5 jobs x 4 random seeds x 8 minutes each night.
+# A failing seed is printed in the log; rerun it locally with SEED=<seed> MINUTES=8 bun run test:soak.
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Seeds per job
+        default: "4"
+      minutes:
+        description: Minutes per seed
+        default: "8"
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.x
+      - run: bun install
+      - name: Chrome for Testing
+        run: |
+          out=$(bunx @puppeteer/browsers install chrome@stable --path "$RUNNER_TEMP/browsers")
+          echo "$out"
+          echo "CHROME=$(echo "$out" | tail -1 | awk '{print $2}')" >> "$GITHUB_ENV"
+      - uses: browser-actions/setup-firefox@v1
+        with:
+          firefox-version: latest
+      - name: Let Chrome use its sandbox on Ubuntu 24.04
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Stress runs
+        run: |
+          fail=0
+          for i in $(seq "${{ inputs.runs || 4 }}"); do
+            seed=$(( (RANDOM << 15 | RANDOM) ))
+            echo "::group::seed $seed"
+            if ! SEED=$seed MINUTES="${{ inputs.minutes || 8 }}" bun run test:soak 2>&1 | tee "soak-$seed.log"; then
+              fail=1; echo "::error::stress test failed with SEED=$seed"
+            fi
+            echo "::endgroup::"
+          done
+          exit $fail
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-logs-${{ matrix.job }}
+          path: soak-*.log
+
+  bulk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.x
+      - run: bun install
+      - name: Chrome for Testing
+        run: echo "CHROME=$(bunx @puppeteer/browsers install chrome@stable --path "$RUNNER_TEMP/browsers" | tail -1 | awk '{print $2}')" >> "$GITHUB_ENV"
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Large state (3000 cookies, 20000 old records, bursts, state cost)
+        run: MODE=bulk FIREFOX=none bun run test:soak

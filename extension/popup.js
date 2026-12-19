@@ -1,4 +1,5 @@
 import { DEFAULT_EXCLUDE, site } from "./lib.js";
+/** @param {string} id @returns {any} the element (inputs, buttons, selects) */
 const $ = id => document.getElementById(id);
 const send = async (what, o = {}) => {
   const r = await chrome.runtime.sendMessage({ do: what, ...o });
@@ -30,6 +31,7 @@ function show(s) {
   }
   $("pause").textContent = s.paused ? "Resume sync" : "Pause sync";
   if (document.activeElement !== $("exclude")) $("exclude").value = s.exclude.join("\n");
+  if (s.mass) $("mass").value = s.mass;
   $("defaults").hidden = !s.excludeRemoved?.length;
   $("s-server").textContent = s.server;
   $("s-last").textContent = ago(s.lastOk);
@@ -75,7 +77,7 @@ const refreshSite = async () => { if (here) { info = await send("siteInfo", { si
 // Firefox shows its permission prompt only for a call made directly in the click handler, so nothing may be awaited before it.
 const grant = () => chrome.permissions.request({ origins: ["<all_urls>"] });
 const on = (id, f) => $(id).addEventListener("click", async e => {
-  const b = e.currentTarget; b.disabled = true;
+  const b = /** @type {HTMLButtonElement} */ (e.currentTarget); b.disabled = true;
   try { await f(); } catch (x) { say(x.message, "err", 5000); } finally { b.disabled = false; showSite(); }
 });
 on("grant", async () => { if (!(await grant())) throw new Error("Access was not allowed"); show(await send("status")); });
@@ -83,6 +85,7 @@ on("create", async () => { say("Uploading…", "busy", 60_000); held = 0; show(a
 on("join", async () => { say("Joining…", "busy", 60_000); const code = $("code").value; $("code").value = ""; held = 0; show(await send("join", { code })); });
 on("copy", async () => { await navigator.clipboard.writeText(await send("code")); say("Copied. Paste it in your other browser.", "ok", 4000); });
 on("pause", async () => { held = 0; show(await send("pause", { on: !v.paused })); });
+$("mass").addEventListener("change", async () => { try { show(await send("mass", { mode: $("mass").value })); say("Saved", "ok", 2500); } catch (e) { say(e.message, "err", 5000); } });
 on("save", async () => { $("exclude").blur(); show(await send("exclude", { list: $("exclude").value.split("\n") })); await refreshSite(); });
 on("defaults", async () => { show(await send("exclude", { list: [...new Set([...v.exclude, ...DEFAULT_EXCLUDE])] })); await refreshSite(); });
 on("here", async () => {

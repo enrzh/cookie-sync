@@ -13,7 +13,8 @@ const FPI = "First-party isolation is on in this Firefox (privacy.firstparty.iso
 // --- state -------------------------------------------------------------------
 // known: id -> {h,e} last synced state (h "x" = deleted); pending: id -> {t,c|null,d,h,e}
 // Storage keys of v1.0.0 keep their meaning; v1.1.0 only adds excludeAdd, excludeOff and errorAt; v1.2.0 adds none;
-// later: lastT (highest change time seen), redo (a comparison with the server is due) and recvAt (last answer to a poll).
+// later: lastT (highest change time seen), redo (a comparison with the server is due), recvAt (last answer to a poll),
+// mass (what clearing many sites at once does: restore, away or all) and away (ids kept away from this browser).
 // There is no default server: a configured install always has `server` stored, since save() writes every part of S that
 // differs from what is stored.
 let S, B, gen = 0;
@@ -28,7 +29,7 @@ let access = true, accessMsg = "";  // Firefox: host permission for all sites, w
 const ready = (async () => {
   const stored = await chrome.storage.local.get(null);
   S = { server: "", key: "", paused: false, exclude: DEFAULT_EXCLUDE, seq: 0, known: {}, pending: {},
-    joined: false, lastOk: 0, error: "", errorAt: 0, note: "", lastT: 0, redo: false, recvAt: 0, ...stored };
+    joined: false, lastOk: 0, error: "", errorAt: 0, note: "", lastT: 0, redo: false, recvAt: 0, mass: "restore", away: {}, ...stored };
   if (!Array.isArray(S.excludeAdd) || !Array.isArray(S.excludeOff)) {   // v1.0.0 stored only the full list, made from its defaults
     const { add, off } = Array.isArray(stored.exclude) ? splitExclude(stored.exclude, V1_DEFAULT_EXCLUDE) : { add: [], off: [] };
     S.excludeAdd = add; S.excludeOff = off;
@@ -55,7 +56,8 @@ async function save() {
 // with the server still finds the change.
 let saving;
 const saveSoon = () => { saving ??= setTimeout(() => { saving = null; lock(save); }, 250); };
-let chain = ready;
+/** @type {Promise<unknown>} */ let chain = ready;
+/** Runs fn after everything queued before it. @template T @param {() => T | Promise<T>} fn @returns {Promise<T>} */
 const lock = fn => { const r = chain.then(fn); chain = r.catch(e => console.error(e)); return r; };
 const tick = () => (S.lastT = Math.max(Date.now(), S.lastT + 1));
 // Timestamps also count past every change this browser has taken in, so its own later change wins even if its clock is behind
@@ -66,7 +68,8 @@ const active = () => on() && access;
 const wanted = c => !skipName(c.name) && !excluded(c.domain, S.exclude) && !(FIREFOX && firefoxLocal(c));
 const alive = c => !c.expirationDate || c.expirationDate > Date.now() / 1000;
 // Firefox: only the default store; firstPartyDomain null asks for all, so first-party isolation shows as an error, not as "no cookies".
-const allCookies = async () => (await chrome.cookies.getAll(FIREFOX ? { firstPartyDomain: null } : { partitionKey: {} })).filter(wanted).map(pick);
+/** @type {any} */ const ALL_COOKIES = FIREFOX ? { firstPartyDomain: null } : { partitionKey: {} };   // firstPartyDomain: Firefox only
+const allCookies = async () => (await chrome.cookies.getAll(ALL_COOKIES)).filter(wanted).map(pick);
 // Chrome keeps the behaviour of 1.1.0: with site access limited to some sites, those sites still sync.
 async function accessError() {
   if (!FIREFOX) return "";
@@ -103,6 +106,7 @@ chrome.cookies.onChanged.addListener(({ cookie, removed, cause }) => {
       else if (!k || k.h === "x") return;
       else S.pending[id] = { t: tick(), c: null, d: c, h: "x", at, ...(sure ? { sure } : {}) };   // at: hold and grouping run on this clock; t may be ahead
     } else {
+      delete S.away[id];   // signed in here again: this cookie syncs again
       const h = await B.hash(c);
       if (unchanged(S.known[id], h, c.expirationDate)) delete S.pending[id];
       else S.pending[id] = { t: tick(), c, h, e: c.expirationDate };
@@ -146,6 +150,8 @@ const openRows = async rows => (await Promise.all(rows.map(async r => {
 
 async function write(id, c, d) {
   delete S.pending[id];
+  // Cleared here with "keep them away" chosen: the others' copy is noted as seen but not put back into this browser.
+  if (c && S.away[id]) { S.known[id] = { h: await B.hash(c), e: c.expirationDate }; return; }
   // A cookie that ran out before it got here is a deletion: the older one must not stay in this browser only.
   if (c && !alive(c)) { d = c; c = null; }
   // A browser may refuse a cookie, also by throwing at once (unknown property or value): skip it, never stall the sync on it.
@@ -229,9 +235,10 @@ const push = () => lock(async () => {
     }
     for (const g of groups) {
       const n = new Set(g.map(([, p]) => site(p.d.domain))).size;
-      if (n >= MASS_SITES) {
-        for (const [id] of g) { delete S.pending[id]; delete S.known[id]; }
-        S.note = `Cookies of ${n} sites were cleared here; the other browsers kept theirs.`;
+      if (n >= MASS_SITES && S.mass !== "all") {   // "all": shared like any sign-out
+        for (const [id] of g) { delete S.pending[id]; delete S.known[id]; if (S.mass === "away") S.away[id] = 1; }
+        S.note = `Cookies of ${n} sites were cleared here; the other browsers kept theirs` +
+          (S.mass === "away" ? " and they stay away from this browser until you sign in here again." : ". They come back here at the next browser start.");
       } else if (now - at(g.at(-1)[1]) < DELETE_HOLD) for (const [id] of g) held.add(id);
     }
     const send = Object.entries(S.pending).filter(([id, p]) => p.c || p.sure || !held.has(id) && now - at(p) >= DELETE_HOLD);
@@ -312,7 +319,9 @@ async function reconcile(first, create) {
       continue;
     }
     for (const r of rs) {
-      if (r.c && !first && !r.c.expirationDate && !mine.has(r.id)) continue; // closing the browser ended it here
+      // A session cookie this browser had in this version is gone because closing the browser ended it: not brought back.
+      // One it never had (a login in another browser while this one was closed) is taken like any other cookie.
+      if (r.c && !first && !r.c.expirationDate && !mine.has(r.id) && S.known[r.id]?.h === await B.hash(r.c)) continue;
       if (!first && S.pending[r.id]?.t > r.t) continue;  // changed here after that, but not sent before the browser closed
       if (!r.c && !mine.has(r.id)) { S.known[r.id] = { h: "x" }; continue; }
       if (r.c && alive(r.c) && mine.has(r.id)) {   // already the same here: rewriting thousands of cookies at every start is slow
@@ -348,7 +357,7 @@ chrome.permissions.onAdded.addListener(() => ready.then(checkAccess));
 chrome.permissions.onRemoved.addListener(() => ready.then(checkAccess));
 chrome.runtime.onInstalled.addListener(start);
 // Re-creating an existing alarm restarts its countdown, so only create it when missing.
-chrome.alarms.get("poll").then(a => a || chrome.alarms.create("poll", { periodInMinutes: 0.5 }));
+chrome.alarms.get("poll").then(a => { if (!a) chrome.alarms.create("poll", { periodInMinutes: 0.5 }); });
 chrome.alarms.onAlarm.addListener(async () => {
   await ready;
   if (active() && (!S.joined || S.redo)) return start();   // also retries a comparison that failed (server unreachable)
@@ -358,7 +367,7 @@ chrome.alarms.onAlarm.addListener(async () => {
 ready.then(() => { badge(); poll(); });
 
 // --- popup -------------------------------------------------------------------
-const view = () => ({ access, accessMsg, needsGrant: accessMsg === NO_ACCESS, server: S.server, configured: !!S.key, joined: S.joined, paused: S.paused, exclude: S.exclude, lastOk: S.lastOk, recvAt: S.recvAt,
+const view = () => ({ mass: S.mass, access, accessMsg, needsGrant: accessMsg === NO_ACCESS, server: S.server, configured: !!S.key, joined: S.joined, paused: S.paused, exclude: S.exclude, lastOk: S.lastOk, recvAt: S.recvAt,
   error: S.error, errorAt: S.errorAt, note: S.note, count: Object.values(S.known).filter(k => k.h !== "x").length,
   pending: Object.keys(S.pending).length, excludeAdded: S.excludeAdd, excludeRemoved: S.excludeOff });
 async function connect({ server, key }, create) {
@@ -408,7 +417,12 @@ const handlers = {
     await save(); return more;
   }).then(more => { if (more) start(); return view(); }),
   dismiss: () => lock(async () => { S.note = ""; await save(); return view(); }),
-  leave: () => lock(async () => { Object.assign(S, { key: "", joined: false, seq: 0, known: {}, pending: {}, error: "", note: "" }); B = null; gen++; await save(); badge(); return view(); }),
+  mass: ({ mode }) => lock(async () => {
+    if (!["restore", "away", "all"].includes(mode)) throw new Error("bad mode");
+    S.mass = mode; if (mode !== "away") S.away = {};   // no longer kept away: they come back at the next comparison
+    await save(); return view();
+  }),
+  leave: () => lock(async () => { Object.assign(S, { key: "", joined: false, seq: 0, known: {}, pending: {}, away: {}, error: "", note: "" }); B = null; gen++; await save(); badge(); return view(); }),
 };
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !Object.hasOwn(handlers, m?.do)) return;

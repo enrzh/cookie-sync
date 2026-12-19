@@ -157,8 +157,13 @@ async function chromeOnly() {
   const before = (await b.get("sid")).length; for (let i = 0; i < 4; i++) await a.set({ url: `https://m${i}.test/`, name: "m", value: "1" }); await until(async () => (await b.get("m")).length === 4);
   await a.js("chrome.cookies.getAll({}).then(l=>Promise.all(l.map(c=>chrome.cookies.remove({url:(c.secure?'https':'http')+'://'+c.domain.replace(/^\\./,'')+c.path,name:c.name}))))"); await sleep(6000);
   check("clearing all cookies in A does not log B out", (await b.get("sid")).length === before && !(await a.get("sid")).length, [before, (await b.get("sid")).length]);
-  await a.close(); const a2 = new Browser("a", 18996); await a2.launch();
+  // session cookies: one A had ends with A's restart; one made elsewhere while A was closed reaches A when it starts
+  await a.set({ url: "https://ss.test/", name: "had", value: "1" }); await until(async () => (await b.get("had")).length === 1);
+  await a.close(); await b.set({ url: "https://ss.test/", name: "fresh", value: "1" }); await sleep(2000);
+  const a2 = new Browser("a", 18996); await a2.launch();
   check("A gets its logins back after restart", await until(async () => (await a2.go(S("one"))) === "IN"), await a2.msg({ do: "status" }));
+  check("a session cookie made elsewhere while A was closed reaches A", await until(async () => (await a2.get("fresh")).length === 1));
+  check("A's own session cookie ended with its restart and stays gone", !(await a2.get("had")).length && (await b.get("had")).length === 1, [await a2.get("had"), await b.get("had")]);
   await b.go(S("offline") + "/login");
   check("sync still runs after restart", await until(async () => (await a2.go(S("offline"))) === "IN"));
   // the same through the real popup: disconnect, then join again with the buttons
@@ -169,6 +174,26 @@ async function chromeOnly() {
   const st = (await b.msg({ do: "status" })).ok; check("no errors reported", st.error === "" && st.pending === 0, st);
   check("popup: status view shows server and synced cookies", await until(() => b.js(`document.getElementById("s-server").textContent === ${JSON.stringify(url)} && +document.getElementById("s-count").textContent.replace(/\D/g, "") > 0 && document.getElementById("s-last").textContent === "now" && document.getElementById("s-recv").textContent === "live"`)),
     await b.js(`document.querySelector(".stats").innerText`));
+
+  // the option for clearing many sites at once (clear browsing data) in A
+  {
+    const far = Math.round(Date.now() / 1000) + 86400, clear = (n: string) => a2.js(`chrome.cookies.getAll({name:${JSON.stringify(n)}}).then(l=>Promise.all(l.map(c=>chrome.cookies.remove({url:"https://"+c.domain.replace(/^\\./,"")+c.path,name:c.name}))))`);
+    const many = async (n: string) => { for (let i = 0; i < 5; i++) await b.set({ url: `https://${n}${i}.test/`, name: n, value: "1", expirationDate: far }); return until(async () => (await a2.get(n)).length === 5); };
+    check("option: popup shows the default", (await a2.msg({ do: "status" })).ok.mass === "restore");
+    await a2.msg({ do: "mass", mode: "away" });
+    check("away: 5 sites arrive in A", await many("aw"));
+    await clear("aw"); await sleep(7000);
+    check("away: the other browser keeps them", (await b.get("aw")).length === 5 && /stay away/.test((await a2.msg({ do: "status" })).ok.note), (await a2.msg({ do: "status" })).ok.note);
+    await b.set({ url: "https://aw0.test/", name: "aw", value: "2", expirationDate: far }); await sleep(3000);
+    check("away: a change in another browser does not bring them back", !(await a2.get("aw")).length, await a2.get("aw"));
+    await a2.set({ url: "https://aw1.test/", name: "aw", value: "mine", expirationDate: far });
+    check("away: signing in here again syncs that cookie again", await until(async () => (await b.get("aw")).some((c: any) => c.domain === "aw1.test" && c.value === "mine")));
+    await a2.msg({ do: "mass", mode: "all" });
+    check("all: 5 sites arrive in A", await many("al"));
+    await clear("al");
+    check("all: clearing them in A clears them everywhere", await until(async () => !(await b.get("al")).length, 15_000), await b.get("al"));
+    await a2.msg({ do: "mass", mode: "restore" }); await a2.msg({ do: "dismiss" });
+  }
 
   // pause: nothing comes in while paused, it catches up on resume
   await b.js(`document.getElementById("pause").click()`);

@@ -70,6 +70,15 @@
     <textarea id="exclude" spellcheck="false" aria-label="Sites that are never synced, one per line"></textarea>
     <div class="row"><button id="save" class="primary">Save</button><button id="defaults">Restore built-in sites</button></div>
   </details>
+  <details>
+    <summary>When browsing data is cleared</summary>
+    <p class="meta">What happens when this browser's cookies of 5 or more sites are deleted at once, as "Clear browsing data" does.</p>
+    <select id="mass" aria-label="When browsing data is cleared">
+      <option value="restore">Keep them in the other browsers; bring them back here at the next start</option>
+      <option value="away">Keep them in the other browsers; keep them away from this browser</option>
+      <option value="all">Clear them in all synced browsers</option>
+    </select>
+  </details>
   <button id="leave" class="link danger">Disconnect this browser</button>
 </section>
 <script type="module" src="popup.js"></script>

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cookie Sync: privacy policy</title>
+<link rel="icon" href="icon.png" type="image/png">
+<style>
+  :root { color-scheme: light dark; --ink:#211d18; --bg:#fbf8f3; --muted:#6b6257; --accent:#a8611b; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#ece6dc; --bg:#17140f; --muted:#a39889; --accent:#e0a35c; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:400 17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:48px 24px 80px; }
+  h1 { font-size:32px; line-height:1.2; margin:0 0 8px; } h2 { font-size:20px; margin:32px 0 8px; }
+  p, li { color:var(--ink); } .muted { color:var(--muted); } a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+<h1>Privacy policy</h1>
+<p class="muted">Cookie Sync browser extension · last updated 19 December 2026</p>
+
+<h2>In short</h2>
+<p>Cookie Sync copies your cookies between your own browsers through a server you run yourself. The cookies are encrypted in your browser before they leave it, with a key only your browsers have. The developer runs no server, receives no data and has no way to read your cookies.</p>
+
+<h2>What the extension handles</h2>
+<ul>
+  <li><b>Cookies</b> of the websites you visit (website content and sign-in information), except sites on the exclusion list (by default banks, payment providers, Google, Apple and similar).</li>
+  <li><b>Settings</b> kept in the browser: your server address, your sync code, the exclusion list and sync state.</li>
+</ul>
+
+<h2>Where it goes</h2>
+<ul>
+  <li>Only to the server address <b>you</b> enter. There is no default server and no connection to any other service.</li>
+  <li>Before sending, every cookie is encrypted with AES-256-GCM using a key derived from your sync code. Record names are keyed hashes. The server stores only opaque ciphertext, random-looking ids and timestamps; it cannot see site names, cookie names or values.</li>
+  <li>The sync code never leaves your browsers except when you copy it yourself.</li>
+</ul>
+
+<h2>What is not collected</h2>
+<p>No analytics, no telemetry, no crash reports, no advertising, no tracking. Nothing is sold or shared with anyone. The developer never receives any of your data.</p>
+
+<h2>Removing your data</h2>
+<p>Choose “Disconnect this browser” in the extension, or remove the extension: its stored settings and sync state are deleted from that browser. The encrypted records on your own server are yours to delete (see the README).</p>
+
+<h2>Contact</h2>
+<p>Questions: open an issue at <a href="https://github.com/enrzh/cookie-sync/issues">github.com/enrzh/cookie-sync</a>. The source code is public, so every statement here can be checked.</p>
+</main>
+</body>
+</html>
