@@ -113,6 +113,13 @@ describe("helpers", () => {
     expect(L.localWins([{ httpOnly: true }, { httpOnly: true }], [{ httpOnly: true }])).toBe(true);
     expect(L.localWins([{ httpOnly: true }], [{ httpOnly: true }])).toBe(false);
   });
+  test("localWins ignores non-HttpOnly cookies even when they change which side has more", () => {
+    const httpOnly = { httpOnly: true }, regular = { httpOnly: false };
+    const shorter = [httpOnly, httpOnly], longer = [httpOnly, regular, regular];
+    expect(L.localWins(shorter, longer)).toBe(true);
+    expect(L.localWins(longer, shorter)).toBe(false);
+    expect(L.localWins(longer, [httpOnly])).toBe(false);
+  });
   test("parseCode", () => {
     const k = "A".repeat(43);
     expect(L.parseCode(` https://s.example.com:8443/sync/#${k} `)).toEqual({ server: "https://s.example.com:8443/sync", key: k });
