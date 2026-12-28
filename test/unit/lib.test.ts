@@ -89,6 +89,26 @@ describe("helpers", () => {
     expect(L.unchanged({ h: "h" }, "h", now + 10)).toBe(false);
     expect(L.unchanged({ h: "x" }, "h", 0)).toBe(false);
   });
+  describe("unchanged expiry boundaries", () => {
+    const now = 1_000_000;
+    test("short lifetimes allow up to 300 seconds in either direction", () => {
+      const exp = now + 1_000;
+      expect(L.unchanged({ h: "h", e: exp - 300 }, "h", exp, now)).toBe(true);
+      expect(L.unchanged({ h: "h", e: exp - 301 }, "h", exp, now)).toBe(false);
+      expect(L.unchanged({ h: "h", e: exp + 300 }, "h", exp, now)).toBe(true);
+      expect(L.unchanged({ h: "h", e: exp + 301 }, "h", exp, now)).toBe(false);
+    });
+    test("long lifetimes allow up to 10% of the new remaining lifetime in either direction", () => {
+      const exp = now + 6_000;
+      expect(L.unchanged({ h: "h", e: exp - 600 }, "h", exp, now)).toBe(true);
+      expect(L.unchanged({ h: "h", e: exp - 601 }, "h", exp, now)).toBe(false);
+      expect(L.unchanged({ h: "h", e: exp + 600 }, "h", exp, now)).toBe(true);
+      expect(L.unchanged({ h: "h", e: exp + 601 }, "h", exp, now)).toBe(false);
+    });
+    test("switching from persistent to session requires a sync", () => {
+      expect(L.unchanged({ h: "h", e: now + 10 }, "h", undefined, now)).toBe(false);
+    });
+  });
   test("localWins counts HttpOnly cookies", () => {
     expect(L.localWins([{ httpOnly: true }, { httpOnly: true }], [{ httpOnly: true }])).toBe(true);
     expect(L.localWins([{ httpOnly: true }], [{ httpOnly: true }])).toBe(false);
