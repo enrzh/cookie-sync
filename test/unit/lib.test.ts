@@ -159,6 +159,22 @@ describe("exclusion list", () => {
     expect(off).toEqual(["paypal.com"]);
     expect(new Set(L.effectiveExclude(add, off))).toEqual(new Set([...L.DEFAULT_EXCLUDE.filter(x => x !== "paypal.com"), "example.com"]));
   });
+  test("editing dotted www entries keeps a default and protects one custom domain across saves", () => {
+    const edited = L.DEFAULT_EXCLUDE.map(x => x === "paypal.com" ? "..www.PayPal.com" : x);
+    const first = L.splitExclude([...edited, ".www.Example.com", "example.com"]);
+    expect(first).toEqual({ add: ["example.com"], off: [] });
+
+    const effective = L.effectiveExclude(first.add, first.off);
+    for (const domain of ["paypal.com", "example.com"]) {
+      expect(effective).toContain(domain);
+      expect(L.excluded(`shop.${domain}`, effective)).toBe(true);
+      expect(L.excluded(`not${domain}`, effective)).toBe(false);
+    }
+
+    const second = L.splitExclude(effective);
+    expect(second).toEqual(first);
+    expect(L.effectiveExclude(second.add, second.off)).toEqual(effective);
+  });
   test("a v1.0.0 stored list migrates without change, and later defaults apply to it", () => {
     const { add, off } = L.splitExclude(L.V1_DEFAULT_EXCLUDE, L.V1_DEFAULT_EXCLUDE);
     expect(add).toEqual([]); expect(off).toEqual([]);
