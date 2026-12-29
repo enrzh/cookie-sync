@@ -136,7 +136,12 @@ describe("helpers", () => {
   test("cleanSite", () => {
     expect(L.cleanSite(" https://www.Example.com/login?x ")).toBe("example.com");
     expect(L.cleanSite(".shop.example.com:8080")).toBe("shop.example.com");
+    expect(L.cleanSite("www.www.example.com")).toBe("www.example.com");
     expect(L.cleanSite("   ")).toBe("");
+  });
+  test("cleanSite strips leading dots before a single www prefix", () => {
+    expect(L.cleanSite(".www.example.com")).toBe("example.com");
+    expect(L.cleanSite("..www.Example.com:443/x")).toBe("example.com");
   });
 });
 

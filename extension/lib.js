@@ -26,7 +26,7 @@ export function site(domain) {
 }
 /** "https://www.Example.com/x" -> "example.com"; "" for junk. */
 export const cleanSite = x => String(x).trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[/:?#].*$/, "")
-  .replace(/^\.+|^www\./, "").replace(/\.$/, "");
+  .replace(/^\.+/, "").replace(/^www\./, "").replace(/\.$/, "");
 /** Effective list = defaults the user didn't remove + the user's own additions. */
 export const effectiveExclude = (add = [], off = []) =>
   [...new Set([...DEFAULT_EXCLUDE.filter(x => !off.includes(x)), ...add])];
