@@ -1,6 +1,6 @@
 # Cookie Sync
 
-[Website](https://enrzh.github.io/cookie-sync/) · [Download](https://github.com/enrzh/cookie-sync/releases/latest)
+[Add to Chrome](https://chromewebstore.google.com/detail/cookie-sync/kmfhakohhkflblegoackcgackjphpaam) · [Website](https://enrzh.github.io/cookie-sync/) · [Download](https://github.com/enrzh/cookie-sync/releases/latest)
 
 Keeps you signed in across your own browsers: Chromium browsers (Chrome, Edge, Brave and others) and Firefox on the desktop. Cookies are encrypted in the browser before they leave it, and stored on a small server that you run yourself.
 
@@ -100,12 +100,16 @@ Any Chromium-based browser from version 120 works (Chrome, Chromium, Edge, Brave
 
 ### Chrome and other Chromium browsers
 
+Install from the [Chrome Web Store](https://chromewebstore.google.com/detail/cookie-sync/kmfhakohhkflblegoackcgackjphpaam).
+
+For manual installation, follow these steps.
+
 1. Download `extension/` from this repository, or the zip from the latest release.
 2. Open `chrome://extensions` (or `edge://extensions`, `brave://extensions`) and turn on Developer mode.
 3. Click Load unpacked and choose the `extension` folder. Keep the folder where it is; the browser loads it from there.
 4. Pin the Cookie Sync icon if you want to see it.
 
-There is no Chrome Web Store listing. Chrome may show a "disable developer mode extensions" prompt on some systems; that is a limit of side-loading.
+For manual installs, Chrome may prompt you to disable developer mode extensions.
 
 ### Install in Firefox
 
