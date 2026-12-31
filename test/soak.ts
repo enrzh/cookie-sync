@@ -8,11 +8,12 @@
 //   MODE=bulk                            large first sync (BULK=3000 cookies), then TOMBS=20000 extra records
 //   MODE=limits                          what a browser does when the server's MAX_ROWS is reached
 // Uses ports 19100 to 19199 and a temporary directory, removed at the end (KEEP=1 keeps it).
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as L from "../extension/lib.js";
 import { Browser, Firefox, Plug, env, firefoxBin, root, sleep, until } from "./browsers.ts";
 import { firefoxManifest } from "../scripts/build-firefox.ts";
+import { browserTemp } from "./browser-temp";
 import { serverCmd } from "./server-cmd";
 
 const SEED = Number(process.env.SEED ?? Math.floor(Math.random() * 2 ** 31));
@@ -23,7 +24,7 @@ let s = SEED >>> 0;
 const rnd = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const int = (n: number) => Math.floor(rnd() * n), pickOne = <T>(a: T[]) => a[int(a.length)], chance = (p: number) => rnd() < p;
 
-const tmp = env.tmp = realpathSync(mkdtempSync("/tmp/cookie-sync-soak-"));
+const tmp = env.tmp = browserTemp("soak");
 const T0 = Date.now(), el = () => ((Date.now() - T0) / 1000).toFixed(1).padStart(6) + "s";
 const log = (...a: unknown[]) => console.log(el(), ...a);
 let fails = 0;

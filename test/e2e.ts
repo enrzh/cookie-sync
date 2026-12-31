@@ -4,12 +4,13 @@
 // Compatibility with an older release (optional): OLD_EXT=<old extension folder> OLD_SERVER=<old server.ts> bun test/e2e.ts
 // runs the old extension next to this one, swaps the old Bun server and the new server on the same database, and upgrades
 // the old install in place. The old folders are only read (copied to a temp dir).
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as L from "../extension/lib.js";
 import { Browser, Firefox, Plug, buildFirefox, clockCopy, env, firefoxBin, root, sleep, until } from "./browsers.ts";
+import { browserTemp } from "./browser-temp";
 import { serverCmd } from "./server-cmd";
-const tmp = env.tmp = realpathSync(mkdtempSync("/tmp/cookie-sync-"));
+const tmp = env.tmp = browserTemp("e2e");
 const VERSION = (await Bun.file(join(root, "extension/manifest.json")).json()).version;
 let fails = 0;
 const check = (name: string, ok: boolean, info: unknown = "") => { if (!ok) fails++; console.log(ok ? "PASS" : "FAIL", name, ok ? "" : JSON.stringify(info)); };
