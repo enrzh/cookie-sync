@@ -62,6 +62,8 @@ Cookies that merely expire or are evicted are not shared as deletions.
 
 **Clearing one site.** The popup shows the website of the open tab with its number of cookies. **Clear cookies** deletes all of that site's cookies in this browser after a confirmation; if the site is synced, your other browsers delete them too, so it signs you out of that site everywhere. To clear a site only in one browser, put it on the exclusion list first (the site card's **Never sync** button).
 
+**Settings backup.** Under **Back up or import settings** the popup exports the never-synced list and the setting for cleared browsing data as JSON, and imports it again: **Add sites** only adds, **Replace settings** makes this browser match the backup. Both are offered after the popup has shown what would change. Saving and opening a file is offered in Chrome; in Firefox, which closes the popup when a file dialog opens, copy and paste the text. The backup holds no sync code, server address or cookies.
+
 **Pausing and disconnecting.** Pause stops sending and receiving without forgetting the code. On resume (and when Firefox loads the temporary add-on again), a cookie changed in this browser meanwhile is kept and shared, unless another browser changed the same cookie, which then wins; a synced cookie deleted here meanwhile comes back. If the server cannot be reached at that moment, this comparison is retried every 30 seconds until it can. Disconnect forgets the code and local sync state; cookies already in the browser stay as they are. Neither deletes anything on the server.
 
 ## Security model

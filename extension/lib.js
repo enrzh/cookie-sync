@@ -40,6 +40,76 @@ export const excluded = (domain, list) => {
   return list.some(x => d === x || d.endsWith("." + x));
 };
 
+// --- popup: search, backup, status -------------------------------------------
+/** The sites in an edited list, one per line, as they would be stored. */
+export const sitesIn = text => [...new Set(String(text).split("\n").map(cleanSite).filter(Boolean))];
+/** Sites matching a search. A full address also finds the entry that covers it: "https://login.ing.de/x" -> "ing.de". */
+export function filterSites(list, query) {
+  const q = cleanSite(query) || String(query).trim().toLowerCase();
+  return q ? list.filter(x => x.includes(q) || excluded(q, [x])) : list;
+}
+/** An unsaved edit of the list, carried over to a list that changed meanwhile from `old` to `now`. */
+export function rebaseList(text, old, now) {
+  const gone = old.filter(x => !now.includes(x)), have = sitesIn(text);
+  const lines = text.split("\n").filter(l => !gone.includes(cleanSite(l)));
+  const more = now.filter(x => !old.includes(x) && !have.includes(x));
+  while (more.length && lines.length && !lines.at(-1).trim()) lines.pop();
+  return [...lines, ...more].join("\n");
+}
+
+export const MASS_MODES = ["restore", "away", "all"];
+const BACKUP = "cookie-sync-settings";
+export const MAX_BACKUP = 1_000_000;   // characters
+/** Settings as JSON. Never the sync code, the server or cookies. Additions and removals are kept apart, so that built-in
+ *  sites added by a later version still apply after an import. */
+export const exportSettings = ({ mass, excludeAdded, excludeRemoved }) =>
+  JSON.stringify({ format: BACKUP, version: 1, mass, excludeAdded, excludeRemoved }, null, 2) + "\n";
+/** Checks a whole backup and returns { mass, exclude } (the effective list), or throws: nothing is taken from a bad one. */
+export function parseSettings(text) {
+  if (typeof text !== "string" || !text.trim()) throw new Error("Paste a settings backup first");
+  if (text.length > MAX_BACKUP) throw new Error("This backup is too large");
+  let o;
+  try { o = JSON.parse(text.replace(/^\uFEFF/, "")); } catch { throw new Error("This isn't valid JSON. Nothing was changed."); }
+  if (o?.format !== BACKUP) throw new Error("This isn't a Cookie Sync settings backup. Nothing was changed.");
+  if (o.version !== 1) throw new Error("This backup is from another version of Cookie Sync. Nothing was changed.");
+  if (!MASS_MODES.includes(o.mass)) throw new Error('The backup has an invalid "mass" setting. Nothing was changed.');
+  const sites = key => {
+    if (!Array.isArray(o[key])) throw new Error(`The backup has no valid "${key}" list. Nothing was changed.`);
+    return o[key].map((x, i) => {
+      if (typeof x !== "string" || /[\r\n]/.test(x) || !cleanSite(x)) throw new Error(`Entry ${i + 1} of "${key}" isn't a website. Nothing was changed.`);
+      return cleanSite(x);
+    });
+  };
+  return { mass: o.mass, exclude: effectiveExclude(sites("excludeAdded"), sites("excludeRemoved")) };
+}
+
+/** "never", "now", "5 min", "3 h" or a date. */
+export const ago = (t, now = Date.now()) => {
+  if (!t) return "never";
+  const s = Math.round((now - t) / 1000);
+  return s < 60 ? "now" : s < 3600 ? Math.round(s / 60) + " min" : s < 86400 ? Math.round(s / 3600) + " h" : new Date(t).toLocaleDateString();
+};
+/** The same within a sentence: "just now", "5 min ago", "on 1/2/2027". */
+export const since = (t, now = Date.now()) => {
+  const a = ago(t, now);
+  return a === "never" ? a : a === "now" ? "just now" : now - t < 86_399_500 ? a + " ago" : "on " + a;
+};
+/** What the popup says about syncing. kind: ok, paused, err, busy or "" (not set up). */
+export function statusOf(s, now = Date.now()) {
+  if (!s.configured) return { kind: s.error ? "err" : "", title: s.error || "Not set up in this browser", detail: "", receiving: "" };
+  // Receiving runs as one long poll after the other (an answer at least every 20 s), so a long silence means it is stuck.
+  const quiet = s.joined && !s.paused && !s.error && !!s.recvAt && now - s.recvAt > 120_000;
+  const last = s.lastOk ? `Last sync ${since(s.lastOk, now)}.` : "Not synced yet.";
+  const waiting = s.pending ? ` ${s.pending} ${s.pending === 1 ? "change" : "changes"} waiting to be sent.` : "";
+  const receiving = s.paused ? "paused" : s.error ? "stopped" : !s.recvAt ? "not yet" : quiet ? `no answer for ${ago(s.recvAt, now)}` : "live";
+  const is = (kind, title, detail) => ({ kind, title, detail, receiving });
+  if (s.paused) return is("paused", "Paused", `Nothing is sent or received. ${last}${waiting}`);
+  if (s.error) return is("err", "Not syncing", `${last}${waiting} ${s.access === false ? "See the message below." : "Trying again automatically."}`);
+  if (!s.joined) return is("busy", "Connecting…", last);
+  if (quiet) return is("busy", "Not receiving: reconnecting…", last + waiting);
+  return is("ok", "In sync", last + waiting);
+}
+
 export const pick = c => {
   const o = { name: c.name, value: c.value, domain: c.domain, hostOnly: c.hostOnly, path: c.path,
     secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite };

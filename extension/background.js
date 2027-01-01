@@ -1,4 +1,4 @@
-import { DEFAULT_EXCLUDE, V1_DEFAULT_EXCLUDE, box, cleanSite, effectiveExclude, excluded, firefoxLocal, localWins, newKey, normalizeServer, parseCode, pick, setArgs, site, skipName, splitExclude, unchanged, urlOf } from "./lib.js";
+import { DEFAULT_EXCLUDE, MASS_MODES, V1_DEFAULT_EXCLUDE, box, cleanSite, effectiveExclude, excluded, firefoxLocal, localWins, newKey, normalizeServer, parseCode, parseSettings, pick, setArgs, site, skipName, splitExclude, unchanged, urlOf } from "./lib.js";
 
 const GAP = 120_000;        // offline longer than this: other browsers' newer logins win
 const DELETE_HOLD = 3_000;  // wait before sharing deletions, so "clear browsing data" can be recognised
@@ -399,6 +399,19 @@ async function clearSite(s) {
   const synced = active() && S.joined && !excluded(s, S.exclude);
   return { removed, failed, synced, paused: !!S.key && S.paused && !excluded(s, S.exclude) };
 }
+// --- settings (popup) ----------------------------------------------------------
+// Both change S only; the caller saves. setExclude returns whether sites are back in sync, which needs a start().
+function setExclude(list) {
+  const old = S.exclude, { add, off } = splitExclude(list);
+  S.excludeAdd = add; S.excludeOff = off; S.exclude = effectiveExclude(add, off);
+  for (const [id, p] of Object.entries(S.pending)) if (!wanted(p.c ?? p.d)) delete S.pending[id];   // newly excluded: don't send
+  const more = old.some(x => !S.exclude.includes(x));
+  if (more) S.redo = true;   // sites back in sync: compare them with the server (again, if that fails now)
+  return more;
+}
+function setMass(mode) {
+  S.mass = mode; if (mode !== "away") S.away = {};   // no longer kept away: they come back at the next comparison
+}
 const handlers = {
   siteInfo: async ({ site: x }) => ({ count: (await siteCookies(checkSite(x))).length }),
   clearSite: ({ site: x }) => clearSite(checkSite(x)),
@@ -409,17 +422,24 @@ const handlers = {
   pause: ({ on }) => lock(async () => { S.paused = on; if (!on) S.redo = true; await save(); badge(); }).then(() => { if (!on) start(); return view(); }),
   exclude: ({ list }) => lock(async () => {
     if (!Array.isArray(list)) throw new Error("bad list");
-    const old = S.exclude, { add, off } = splitExclude(list);
-    S.excludeAdd = add; S.excludeOff = off; S.exclude = effectiveExclude(add, off);
-    for (const [id, p] of Object.entries(S.pending)) if (!wanted(p.c ?? p.d)) delete S.pending[id];   // newly excluded: don't send
-    const more = old.some(x => !S.exclude.includes(x));
-    if (more) S.redo = true;   // sites back in sync: compare them with the server (again, if that fails now)
+    const more = setExclude(list);
     await save(); return more;
   }).then(more => { if (more) start(); return view(); }),
+  // A backup of the settings: its sites are added to the list here or, with replace, list and settings become the backup's.
+  import: async ({ text, replace }) => {
+    const b = parseSettings(text);   // throws before anything is changed
+    const more = await lock(async () => {
+      const r = setExclude(replace === true ? b.exclude : [...S.exclude, ...b.exclude]);
+      if (replace === true) setMass(b.mass);
+      await save(); return r;
+    });
+    if (more) start();
+    return view();
+  },
   dismiss: () => lock(async () => { S.note = ""; await save(); return view(); }),
   mass: ({ mode }) => lock(async () => {
-    if (!["restore", "away", "all"].includes(mode)) throw new Error("bad mode");
-    S.mass = mode; if (mode !== "away") S.away = {};   // no longer kept away: they come back at the next comparison
+    if (!MASS_MODES.includes(mode)) throw new Error("bad mode");
+    setMass(mode);
     await save(); return view();
   }),
   leave: () => lock(async () => { Object.assign(S, { key: "", joined: false, seq: 0, known: {}, pending: {}, away: {}, error: "", note: "" }); B = null; gen++; await save(); badge(); return view(); }),

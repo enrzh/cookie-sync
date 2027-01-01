@@ -1,4 +1,4 @@
-import { DEFAULT_EXCLUDE, site } from "./lib.js";
+import { DEFAULT_EXCLUDE, MAX_BACKUP, ago, cleanSite, exportSettings, filterSites, parseSettings, rebaseList, since, site, sitesIn, statusOf } from "./lib.js";
 /** @param {string} id @returns {any} the element (inputs, buttons, selects) */
 const $ = id => document.getElementById(id);
 const send = async (what, o = {}) => {
@@ -7,13 +7,13 @@ const send = async (what, o = {}) => {
   if (r.error) throw new Error(r.error);
   return r.ok;
 };
+const FIREFOX = location.protocol === "moz-extension:";
 // A message the user caused (Copied, an error) stays a few seconds before the status refresh may replace it.
 let held = 0;
-const say = (t, kind = "", hold = 0) => { $("msg").textContent = t; $("msg").className = kind; held = hold ? Date.now() + hold : 0; };
-const ago = t => {
-  if (!t) return "never";
-  const s = Math.round((Date.now() - t) / 1000);
-  return s < 60 ? "now" : s < 3600 ? Math.round(s / 60) + " min" : s < 86400 ? Math.round(s / 3600) + " h" : new Date(t).toLocaleDateString();
+const text = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };   // unchanged text isn't read out again
+const say = (t, kind = "", hold = 0, detail = "") => {
+  text("msg", t); text("msg-detail", detail); $("msg-detail").hidden = !detail;
+  $("state").className = "state " + kind; held = hold ? Date.now() + hold : 0;
 };
 const plural = (n, one, more = one + "s") => `${n} ${n === 1 ? one : more}`;
 
@@ -23,34 +23,63 @@ function show(s) {
   $("access").hidden = !!s.access; $("grant").hidden = !s.needsGrant;
   $("access-text").textContent = s.needsGrant ? "Cookie Sync needs access to all websites to read and write their cookies. Nothing is synced until you allow it." : s.accessMsg ?? "";
   showSite();
-  const free = Date.now() > held;
+  const free = Date.now() > held, st = statusOf(s);
   if (!s.configured) {
     if (!$("server").value && s.server) $("server").value = s.server;
-    if (free) say(s.error || "Not set up in this browser", s.error ? "err" : "");
+    if (free) say(st.title, st.kind);
     return;
   }
   $("pause").textContent = s.paused ? "Resume sync" : "Pause sync";
-  if (document.activeElement !== $("exclude")) $("exclude").value = s.exclude.join("\n");
+  showList(s.exclude);
   if (s.mass) $("mass").value = s.mass;
   $("defaults").hidden = !s.excludeRemoved?.length;
   $("s-server").textContent = s.server;
-  $("s-last").textContent = ago(s.lastOk);
-  // Receiving runs as one long poll after the other (an answer at least every 20 s), so a long silence means it is stuck.
-  const quiet = s.joined && !s.paused && !s.error && Date.now() - (s.recvAt || 0) > 120_000;
-  $("s-recv").textContent = s.paused ? "paused" : !s.recvAt ? "not yet" : quiet ? `no answer for ${ago(s.recvAt)}` : "live";
+  $("s-last").textContent = ago(s.lastOk); $("s-last").title = s.lastOk ? new Date(s.lastOk).toLocaleString() : "";
+  $("s-recv").textContent = st.receiving;
   $("s-count").textContent = s.count.toLocaleString();
   $("s-pending").textContent = s.pending;
-  $("s-error").textContent = s.error ? `${s.error} (${ago(s.errorAt)}${s.errorAt && Date.now() - s.errorAt >= 60_000 ? " ago" : ""})` : "";
+  $("s-error").textContent = s.error ? s.error + (s.errorAt ? ` (${since(s.errorAt)})` : "") : "";
   $("s-error-l").hidden = !s.error;
   $("note").hidden = !s.note; $("note-text").textContent = s.note;
-  if (free) {
-    if (s.paused) say("Paused: nothing is sent or received", "paused");
-    else if (s.error) say("Not syncing", "err");
-    else if (!s.joined) say("Connecting…", "busy");
-    else if (quiet && s.recvAt) say("Not receiving: reconnecting…", "busy");
-    else say("In sync", "ok");
-  }
+  if (free) say(st.title, st.kind, 0, st.detail);
 }
+
+// --- never-synced list -----------------------------------------------------------
+// The text field always holds the whole list, also while searching: Save stores what is in it. Edits stay until saved;
+// when the stored list changes meanwhile (Never sync, an import), only that change is carried over into them.
+let listed;   // the stored list as last put into the field
+const edited = () => listed !== undefined && $("exclude").value !== listed.join("\n");
+function showList(list) {
+  const t = list.join("\n");
+  if (listed?.join("\n") !== t) {
+    $("exclude").value = edited() ? rebaseList($("exclude").value, listed, list) : t;
+    listed = [...list];
+    $("import-confirm").hidden = true;   // its text compared the backup with the old list
+  }
+  showMatches();
+}
+let drawn = "";
+function showMatches() {
+  const q = $("search").value?.trim(), all = q ? sitesIn($("exclude").value) : [], hits = filterSites(all, q ?? "");
+  $("unsaved").hidden = !edited();
+  $("exclude").hidden = !!q; $("found").hidden = !q; $("matches").hidden = !hits.length;
+  text("found", !q ? "" : hits.length ? `${hits.length} of ${plural(all.length, "site")}` : "No site on the list matches");
+  const key = hits.join("\n");
+  if (key === drawn) return;   // the refresh must not take the focus from a button
+  drawn = key;
+  $("matches").replaceChildren(...hits.map(x => {
+    const li = document.createElement("li"), name = document.createElement("span"), b = document.createElement("button");
+    name.textContent = x; b.textContent = "Remove"; b.setAttribute("aria-label", `Remove ${x} from the list`);
+    b.addEventListener("click", () => {
+      $("exclude").value = $("exclude").value.split("\n").filter(l => cleanSite(l) !== x).join("\n");
+      showMatches(); $("search").focus();
+    });
+    li.append(name, b);
+    return li;
+  }));
+}
+$("search").addEventListener("input", showMatches);
+$("exclude").addEventListener("input", showMatches);
 
 // --- this site -----------------------------------------------------------------
 const neverSynced = () => v?.exclude?.some(x => here === x || here.endsWith("." + x));
@@ -86,12 +115,65 @@ on("join", async () => { say("Joining…", "busy", 60_000); const code = $("code
 on("copy", async () => { await navigator.clipboard.writeText(await send("code")); say("Copied. Paste it in your other browser.", "ok", 4000); });
 on("pause", async () => { held = 0; show(await send("pause", { on: !v.paused })); });
 $("mass").addEventListener("change", async () => { try { show(await send("mass", { mode: $("mass").value })); say("Saved", "ok", 2500); } catch (e) { say(e.message, "err", 5000); } });
-on("save", async () => { $("exclude").blur(); show(await send("exclude", { list: $("exclude").value.split("\n") })); await refreshSite(); });
+on("save", async () => {
+  const sent = $("exclude").value, s = await send("exclude", { list: sent.split("\n") });
+  if ($("exclude").value === sent) listed = undefined;   // saved: show it as stored
+  show(s); say("Saved", "ok", 2500); await refreshSite();
+});
 on("defaults", async () => { show(await send("exclude", { list: [...new Set([...v.exclude, ...DEFAULT_EXCLUDE])] })); await refreshSite(); });
 on("here", async () => {
   const list = neverSynced() ? v.exclude.filter(x => !(here === x || here.endsWith("." + x))) : [...v.exclude, here];
   show(await send("exclude", { list }));
 });
+// --- backup ----------------------------------------------------------------------
+// Firefox closes a toolbar popup when a file dialog opens, so there a backup is only copied and pasted.
+$("file").hidden = $("download").hidden = FIREFOX;
+let checked = "";   // the backup the question is about
+const closeImport = () => { checked = ""; $("import-confirm").hidden = true; };
+const names = l => l.slice(0, 20).join(", ") + (l.length > 20 ? ` and ${l.length - 20} more` : "");
+function askImport() {
+  closeImport();
+  const t = $("backup").value, b = parseSettings(t);
+  const more = b.exclude.filter(x => !v.exclude.includes(x)), less = v.exclude.filter(x => !b.exclude.includes(x));
+  const mode = b.mass === v.mass ? "" : [...$("mass").options].find(o => o.value === b.mass)?.text;
+  $("import-text").textContent = [
+    `The backup has ${plural(b.exclude.length, "site")}.`,
+    more.length ? `New here: ${names(more)}.` : "All of them are on your list already.",
+    less.length ? `Replace also removes ${names(less)}: synced again from then on.` : "",
+    mode ? `Replace also sets "When browsing data is cleared" to: ${mode}.` : "",
+  ].filter(Boolean).join("\n");
+  $("import-add").disabled = !more.length; $("import-replace").disabled = !more.length && !less.length && !mode;
+  checked = t; $("import-confirm").hidden = false;
+}
+async function runImport(replace) {
+  const s = await send("import", { text: checked, replace });
+  closeImport(); $("backup").value = ""; $("file").value = "";
+  show(s); say("Settings imported", "ok", 4000); await refreshSite();
+}
+$("backup").addEventListener("input", closeImport);
+$("file").addEventListener("change", async () => {
+  try {
+    const f = $("file").files[0];
+    if (!f) return;
+    closeImport();
+    if (f.size > MAX_BACKUP * 4) throw new Error("This backup is too large");
+    $("backup").value = await f.text(); askImport();
+  } catch (e) { say(e.message, "err", 5000); }
+});
+on("export", async () => {
+  const t = exportSettings(await send("status"));
+  closeImport(); $("backup").value = t;
+  await navigator.clipboard.writeText(t); say("Settings copied", "ok", 4000);
+});
+on("download", async () => {
+  const a = document.createElement("a");
+  a.href = "data:application/json;charset=utf-8," + encodeURIComponent(exportSettings(await send("status")));
+  a.download = "cookie-sync-settings.json"; a.click();
+});
+on("import", async () => askImport());
+on("import-cancel", async () => closeImport());
+on("import-add", () => runImport(false));
+on("import-replace", () => runImport(true));
 on("dismiss", async () => show(await send("dismiss")));
 on("clear", async () => { await refreshSite(); $("cleared").hidden = true; $("clear-confirm").hidden = !info?.count; $("site-actions").hidden = !!info?.count; });
 on("clear-cancel", async () => { $("clear-confirm").hidden = true; $("site-actions").hidden = false; });
@@ -107,7 +189,6 @@ on("clear-go", async () => {
 on("reload", async () => { await chrome.tabs.reload(tab.id); window.close(); });
 
 // Firefox may not show confirm() in a toolbar popup, so there the button asks for a second press instead.
-const FIREFOX = location.protocol === "moz-extension:";
 let armed = 0;
 on("leave", async () => {
   if (FIREFOX && Date.now() - armed > 5000) {

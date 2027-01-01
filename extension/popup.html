@@ -5,7 +5,10 @@
   <img src="icons/icon32.png" width="22" height="22" alt="">
   <h1>Cookie Sync</h1>
 </header>
-<p id="msg" role="status"></p>
+<div id="state" class="state">
+  <p id="msg" role="status"></p>
+  <p id="msg-detail" class="meta" hidden></p>
+</div>
 <p id="access" class="card warn" hidden><span id="access-text"></span> <button id="grant" class="primary" hidden>Allow access</button></p>
 
 <section id="site" class="card" hidden>
@@ -67,7 +70,11 @@
   <details>
     <summary>Sites that are never synced</summary>
     <p class="meta">One site per line. Applies to this browser only. Sites you add are kept when the built-in list changes.</p>
+    <input id="search" type="search" placeholder="Search sites" aria-label="Search the sites that are never synced" autocomplete="off" spellcheck="false">
+    <p id="found" class="meta" role="status" hidden></p>
+    <ul id="matches" hidden></ul>
     <textarea id="exclude" spellcheck="false" aria-label="Sites that are never synced, one per line"></textarea>
+    <p id="unsaved" class="meta unsaved" hidden>Unsaved changes: press Save to apply them.</p>
     <div class="row"><button id="save" class="primary">Save</button><button id="defaults">Restore built-in sites</button></div>
   </details>
   <details>
@@ -78,6 +85,17 @@
       <option value="away">Keep them in the other browsers; keep them away from this browser</option>
       <option value="all">Clear them in all synced browsers</option>
     </select>
+  </details>
+  <details>
+    <summary>Back up or import settings</summary>
+    <p class="meta">The sites that are never synced and the setting for cleared browsing data. Never the sync code, the server or cookies.</p>
+    <textarea id="backup" spellcheck="false" placeholder="Paste a backup here to import it" aria-label="Settings backup (JSON)"></textarea>
+    <input id="file" type="file" accept=".json,application/json" aria-label="Open a backup file">
+    <div class="row"><button id="export">Export and copy</button><button id="download">Save as file</button><button id="import" class="primary">Import…</button></div>
+    <div id="import-confirm" class="confirm done" hidden>
+      <p id="import-text"></p>
+      <div class="row"><button id="import-cancel">Cancel</button><button id="import-replace" class="danger">Replace settings</button><button id="import-add" class="primary">Add sites</button></div>
+    </div>
   </details>
   <button id="leave" class="link danger">Disconnect this browser</button>
 </section>

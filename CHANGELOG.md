@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- New: search in the list of sites that are never synced. A full address also finds the entry that covers it.
+- New: **Back up or import settings** in the popup, as JSON. Import shows what would change first, then adds the backup's sites or replaces the settings; an invalid backup changes nothing. The sync code, the server and cookies are never part of it.
+- Clearer status: in sync, paused, connecting and not syncing each have their own colour, with the time of the last sync, changes still waiting and what happens next.
+- Fixed: unsaved edits of the never-synced list were lost when the text field lost the focus.
+
 ## 1.5.0
 
 - New: **When browsing data is cleared** in the popup. When this browser's cookies of 5 or more sites are deleted at once, choose: bring them back here at the next start (as before), keep them away from this browser until you sign in there again, or clear them in all synced browsers.
