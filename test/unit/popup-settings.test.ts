@@ -40,6 +40,10 @@ describe("backup", () => {
     expect(exclude.filter(x => x === "one.test")).toHaveLength(1);
     expect(exclude).toContain("paypal.com");
   });
+  test("never exports what isn't a website", () => {
+    const text = exportSettings({ mass: "all", excludeAdded: ["synthetic=fixture", "www.www.shop.test"], excludeRemoved: ["a b", "ing.de"] });
+    expect(JSON.parse(text)).toMatchObject({ excludeAdded: ["shop.test"], excludeRemoved: ["ing.de"] });
+  });
   for (const [name, text, message] of [
     ["empty", " ", /Paste/], ["cut off", backup().slice(0, -5), /valid JSON/], ["not JSON", "one.test", /valid JSON/],
     ["null", "null", /settings backup/], ["a list", "[]", /settings backup/], ["another file", "{}", /settings backup/],
@@ -47,6 +51,7 @@ describe("backup", () => {
     ["no list", backup({ excludeAdded: undefined }), /excludeAdded/], ["text for a list", backup({ excludeRemoved: "a.test" }), /excludeRemoved/],
     ["a number as site", backup({ excludeAdded: ["a.test", 5] }), /Entry 2/], ["an empty site", backup({ excludeAdded: ["https://"] }), /Entry 1/],
     ["two sites in one entry", backup({ excludeAdded: ["a.test\nb.test"] }), /Entry 1/],
+    ["a cookie as site", backup({ excludeAdded: ["a.test", "synthetic=fixture"] }), /Entry 2/], ["a cookie as removed site", backup({ excludeRemoved: ["synthetic=fixture"] }), /Entry 1/],
     ["too large", " ".repeat(MAX_BACKUP) + "{}", /too large/],
   ] as [string, string, RegExp][]) test(`refuses ${name}`, () => expect(() => parseSettings(text)).toThrow(message));
 });
@@ -117,6 +122,7 @@ async function popup(status: any = {}) {
     chrome: { tabs: { query: async () => [{ url: "about:blank" }] }, runtime: { sendMessage: async (m: any) => {
       if (m.do !== "status") sent.push(m);
       if (m.do === "exclude") state.exclude = m.list.filter(Boolean);
+      if (m.do === "mass") state.mass = m.mode;
       return { ok: { ...state, exclude: [...state.exclude] } };
     } } },
     document: { getElementById: get, createElement: () => new El() },
@@ -175,6 +181,28 @@ test("import asks first, shows the difference and sends the checked text", async
   await p.get("import-replace").fire("click");
   expect(p.sent).toEqual([{ do: "import", text, replace: true }]);
   expect(p.get("import-confirm").hidden).toBe(true);
+});
+
+// "Replace" with this backup sets "all", which deletes in every browser: the question must say so if it isn't set already.
+for (const [name, change] of [
+  ["picked in this popup", async p => { p.get("mass").value = "restore"; const done = p.get("mass").fire("change"); expect(p.get("import-confirm").hidden).toBe(true); await done; }],
+  ["changed elsewhere", async p => { p.state.mass = "restore"; await p.refresh(); }],
+  ["list changed elsewhere", async p => { p.state.exclude.push("new.test"); await p.refresh(); }],
+] as [string, (p: Awaited<ReturnType<typeof popup>>) => Promise<void>][]) test(`an open import question is dropped when the settings change: ${name}`, async () => {
+  const p = await popup({ mass: "all" }), text = backup({ mass: "all", excludeAdded: ["fresh.test"] });
+  p.type("backup", text);
+  await p.get("import").fire("click");
+  expect(p.get("import-text").textContent).not.toContain("mode all");
+  await p.refresh();
+  expect(p.get("import-confirm").hidden).toBe(false);   // nothing changed: it stays
+  await change(p);
+  expect(p.get("import-confirm").hidden).toBe(true);
+  for (const id of ["import-replace", "import-add"]) await p.get(id).fire("click");
+  expect(p.sent.filter(m => m.do === "import")).toEqual([]);
+  expect(p.get("backup").value).toBe(text);
+  await p.get("import").fire("click");   // asked again, against the settings as they are now
+  expect(p.get("import-confirm").hidden).toBe(false);
+  if (p.state.mass === "restore") expect(p.get("import-text").textContent).toContain("mode all");
 });
 
 test("export copies a backup that can be imported", async () => {

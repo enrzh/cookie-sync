@@ -27,12 +27,30 @@ export function site(domain) {
 /** "https://www.Example.com/x" -> "example.com"; "" for junk. */
 export const cleanSite = x => String(x).trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[/:?#].*$/, "")
   .replace(/^\.+/, "").replace(/^www\./, "").replace(/\.$/, "");
+const IPV4 = /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(?!$)|$)){4}$/;
+/** The one form in which a site is stored, compared, shown and exported: cleanSite until nothing changes any more (so
+ *  doing it again changes nothing), then checked. "" if it isn't a host name. International names become punycode, as in cookies. */
+export function siteName(x) {
+  if (typeof x !== "string") return "";
+  // The host may be followed by a port only: "name:value" and "user:password@host" are no sites.
+  if (!/^[^:@]*(:\d+)?$/.test(x.trim().replace(/^[a-z]+:\/\//i, "").replace(/[/?#][^]*$/, ""))) return "";
+  let s = cleanSite(x), last;
+  if (s.length > 1000) return "";   // no host name, and the loop below would take long
+  do {
+    last = s; s = cleanSite(s);
+    if (/[^\0-\x7f]/.test(s) && !/[\s\0-\x1f]/.test(s)) try { s = new URL("http://" + s).hostname; } catch { return ""; }
+  } while (s !== last);
+  const labels = s.split("."), domain = labels.slice(-2).join(".");
+  // Underscores occur in host names below a registered domain, never in the domain itself.
+  const ok = s.length <= 253 && labels.every(l => /^[a-z\d_-]{1,63}$/.test(l) && !/^-|-$/.test(l)) && !domain.includes("_");
+  return ok && (IPV4.test(s) || !/^\d+$/.test(labels.at(-1))) ? s : "";
+}
 /** Effective list = defaults the user didn't remove + the user's own additions. */
 export const effectiveExclude = (add = [], off = []) =>
   [...new Set([...DEFAULT_EXCLUDE.filter(x => !off.includes(x)), ...add])];
 /** Split an edited list into what it adds to and removes from the defaults (`base`: the defaults it was made from). */
 export function splitExclude(list, base = DEFAULT_EXCLUDE) {
-  const l = [...new Set(list.map(cleanSite).filter(Boolean))];
+  const l = [...new Set(list.map(siteName).filter(Boolean))];
   return { add: l.filter(x => !base.includes(x)), off: base.filter(x => !l.includes(x)) };
 }
 export const excluded = (domain, list) => {
@@ -42,16 +60,16 @@ export const excluded = (domain, list) => {
 
 // --- popup: search, backup, status -------------------------------------------
 /** The sites in an edited list, one per line, as they would be stored. */
-export const sitesIn = text => [...new Set(String(text).split("\n").map(cleanSite).filter(Boolean))];
+export const sitesIn = text => [...new Set(String(text).split("\n").map(siteName).filter(Boolean))];
 /** Sites matching a search. A full address also finds the entry that covers it: "https://login.ing.de/x" -> "ing.de". */
 export function filterSites(list, query) {
-  const q = cleanSite(query) || String(query).trim().toLowerCase();
+  const q = siteName(query) || cleanSite(query) || String(query).trim().toLowerCase();
   return q ? list.filter(x => x.includes(q) || excluded(q, [x])) : list;
 }
 /** An unsaved edit of the list, carried over to a list that changed meanwhile from `old` to `now`. */
 export function rebaseList(text, old, now) {
   const gone = old.filter(x => !now.includes(x)), have = sitesIn(text);
-  const lines = text.split("\n").filter(l => !gone.includes(cleanSite(l)));
+  const lines = text.split("\n").filter(l => !gone.includes(siteName(l)));
   const more = now.filter(x => !old.includes(x) && !have.includes(x));
   while (more.length && lines.length && !lines.at(-1).trim()) lines.pop();
   return [...lines, ...more].join("\n");
@@ -63,7 +81,7 @@ export const MAX_BACKUP = 1_000_000;   // characters
 /** Settings as JSON. Never the sync code, the server or cookies. Additions and removals are kept apart, so that built-in
  *  sites added by a later version still apply after an import. */
 export const exportSettings = ({ mass, excludeAdded, excludeRemoved }) =>
-  JSON.stringify({ format: BACKUP, version: 1, mass, excludeAdded, excludeRemoved }, null, 2) + "\n";
+  JSON.stringify({ format: BACKUP, version: 1, mass, excludeAdded: sitesIn(excludeAdded.join("\n")), excludeRemoved: sitesIn(excludeRemoved.join("\n")) }, null, 2) + "\n";
 /** Checks a whole backup and returns { mass, exclude } (the effective list), or throws: nothing is taken from a bad one. */
 export function parseSettings(text) {
   if (typeof text !== "string" || !text.trim()) throw new Error("Paste a settings backup first");
@@ -76,8 +94,9 @@ export function parseSettings(text) {
   const sites = key => {
     if (!Array.isArray(o[key])) throw new Error(`The backup has no valid "${key}" list. Nothing was changed.`);
     return o[key].map((x, i) => {
-      if (typeof x !== "string" || /[\r\n]/.test(x) || !cleanSite(x)) throw new Error(`Entry ${i + 1} of "${key}" isn't a website. Nothing was changed.`);
-      return cleanSite(x);
+      const s = /[\r\n]/.test(x) ? "" : siteName(x);
+      if (!s) throw new Error(`Entry ${i + 1} of "${key}" isn't a website. Nothing was changed.`);
+      return s;
     });
   };
   return { mass: o.mass, exclude: effectiveExclude(sites("excludeAdded"), sites("excludeRemoved")) };

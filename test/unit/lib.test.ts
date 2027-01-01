@@ -145,6 +145,24 @@ describe("helpers", () => {
   });
 });
 
+describe("siteName", () => {
+  test("normalising again changes nothing", () => {
+    for (const x of ["www.www.shop.test", "www..shop.test", "shop.test..", "shop.test /x", "https://www.www.Shop.test:8443/a?b=c#d", " .www.shop.test. ", "www\u3002shop.test"]) {
+      expect(L.siteName(x), x).toBe("shop.test");
+      expect(L.siteName(L.siteName(x)), x).toBe("shop.test");
+    }
+  });
+  test("accepts host names, IPv4 addresses and international names", () => {
+    for (const x of [...L.DEFAULT_EXCLUDE, "intranet", "a-b.test", "xn--mller-kva.test", "my_app.shop.test", "192.0.2.1", "a".repeat(63) + ".test"]) expect(L.siteName(x), x).toBe(x);
+    expect(L.siteName("https://Müller.test/")).toBe("xn--mller-kva.test");   // as cookies name it
+  });
+  test("refuses everything else", () => {
+    for (const x of ["", " ", "https://", "synthetic=fixture", "synthetic=fixture.test", "synthetic:fixture", "session_id", "a b.test", "a\tb.test", "a\0.test", "a\u007f.test", "ü=b.test", "ü b.test", "ü\t.test",
+      "a\nb.test", "a;b.test", "a,b.test", "a%20b.test", "user@shop.test", "https://user:pw@shop.test/", "a..test", "-a.test", "a-.test", "*.test", "1.2.3", "999.1.1.1", "[::1]",
+      "a".repeat(64) + ".test", "a.".repeat(127) + "test", "www.".repeat(200_000) + "a.test", null, undefined, {}]) expect(L.siteName(x), String(x).slice(0, 80)).toBe("");
+  });
+});
+
 describe("exclusion list", () => {
   test("defaults plus additions minus removals", () => {
     expect(L.effectiveExclude()).toEqual(L.DEFAULT_EXCLUDE);

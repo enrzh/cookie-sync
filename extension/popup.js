@@ -1,4 +1,4 @@
-import { DEFAULT_EXCLUDE, MAX_BACKUP, ago, cleanSite, exportSettings, filterSites, parseSettings, rebaseList, since, site, sitesIn, statusOf } from "./lib.js";
+import { DEFAULT_EXCLUDE, MAX_BACKUP, ago, exportSettings, filterSites, parseSettings, rebaseList, since, site, siteName, sitesIn, statusOf } from "./lib.js";
 /** @param {string} id @returns {any} the element (inputs, buttons, selects) */
 const $ = id => document.getElementById(id);
 const send = async (what, o = {}) => {
@@ -19,6 +19,7 @@ const plural = (n, one, more = one + "s") => `${n} ${n === 1 ? one : more}`;
 
 let v, here, tab, info;
 function show(s) {
+  if (v && s.mass !== v.mass) closeImport();   // its text compared the backup with the old setting
   v = s; $("setup").hidden = s.configured; $("main").hidden = !s.configured;
   $("access").hidden = !!s.access; $("grant").hidden = !s.needsGrant;
   $("access-text").textContent = s.needsGrant ? "Cookie Sync needs access to all websites to read and write their cookies. Nothing is synced until you allow it." : s.accessMsg ?? "";
@@ -54,7 +55,7 @@ function showList(list) {
   if (listed?.join("\n") !== t) {
     $("exclude").value = edited() ? rebaseList($("exclude").value, listed, list) : t;
     listed = [...list];
-    $("import-confirm").hidden = true;   // its text compared the backup with the old list
+    closeImport();   // its text compared the backup with the old list
   }
   showMatches();
 }
@@ -71,7 +72,7 @@ function showMatches() {
     const li = document.createElement("li"), name = document.createElement("span"), b = document.createElement("button");
     name.textContent = x; b.textContent = "Remove"; b.setAttribute("aria-label", `Remove ${x} from the list`);
     b.addEventListener("click", () => {
-      $("exclude").value = $("exclude").value.split("\n").filter(l => cleanSite(l) !== x).join("\n");
+      $("exclude").value = $("exclude").value.split("\n").filter(l => siteName(l) !== x).join("\n");
       showMatches(); $("search").focus();
     });
     li.append(name, b);
@@ -114,7 +115,7 @@ on("create", async () => { say("Uploading…", "busy", 60_000); held = 0; show(a
 on("join", async () => { say("Joining…", "busy", 60_000); const code = $("code").value; $("code").value = ""; held = 0; show(await send("join", { code })); });
 on("copy", async () => { await navigator.clipboard.writeText(await send("code")); say("Copied. Paste it in your other browser.", "ok", 4000); });
 on("pause", async () => { held = 0; show(await send("pause", { on: !v.paused })); });
-$("mass").addEventListener("change", async () => { try { show(await send("mass", { mode: $("mass").value })); say("Saved", "ok", 2500); } catch (e) { say(e.message, "err", 5000); } });
+$("mass").addEventListener("change", async () => { closeImport(); try { show(await send("mass", { mode: $("mass").value })); say("Saved", "ok", 2500); } catch (e) { say(e.message, "err", 5000); } });
 on("save", async () => {
   const sent = $("exclude").value, s = await send("exclude", { list: sent.split("\n") });
   if ($("exclude").value === sent) listed = undefined;   // saved: show it as stored
@@ -146,6 +147,7 @@ function askImport() {
   checked = t; $("import-confirm").hidden = false;
 }
 async function runImport(replace) {
+  if (!checked) return;   // nothing was asked, or the question no longer holds
   const s = await send("import", { text: checked, replace });
   closeImport(); $("backup").value = ""; $("file").value = "";
   show(s); say("Settings imported", "ok", 4000); await refreshSite();

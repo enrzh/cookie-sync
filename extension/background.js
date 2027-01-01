@@ -1,4 +1,4 @@
-import { DEFAULT_EXCLUDE, MASS_MODES, V1_DEFAULT_EXCLUDE, box, cleanSite, effectiveExclude, excluded, firefoxLocal, localWins, newKey, normalizeServer, parseCode, parseSettings, pick, setArgs, site, skipName, splitExclude, unchanged, urlOf } from "./lib.js";
+import { DEFAULT_EXCLUDE, MASS_MODES, V1_DEFAULT_EXCLUDE, box, cleanSite, effectiveExclude, excluded, firefoxLocal, localWins, newKey, normalizeServer, parseCode, parseSettings, pick, setArgs, site, siteName, skipName, splitExclude, unchanged, urlOf } from "./lib.js";
 
 const GAP = 120_000;        // offline longer than this: other browsers' newer logins win
 const DELETE_HOLD = 3_000;  // wait before sharing deletions, so "clear browsing data" can be recognised
@@ -34,6 +34,7 @@ const ready = (async () => {
     const { add, off } = Array.isArray(stored.exclude) ? splitExclude(stored.exclude, V1_DEFAULT_EXCLUDE) : { add: [], off: [] };
     S.excludeAdd = add; S.excludeOff = off;
   }
+  S.excludeAdd = [...new Set(S.excludeAdd.map(siteName).filter(Boolean))];   // versions up to 1.5.0 stored entries unchecked
   for (const [k, v] of Object.entries(stored)) savedAs[k] = mark(v);
   S.exclude = effectiveExclude(S.excludeAdd, S.excludeOff);   // new defaults of later versions apply too
   if (S.key) try { B = await box(S.key); } catch (e) { S.key = ""; S.error = "Stored sync code is invalid; join again"; }
@@ -420,11 +421,14 @@ const handlers = {
   join: ({ code }) => lock(() => connect(parseCode(code), false)).then(push).then(() => { poll(); return view(); }),
   code: () => `${S.server}#${S.key}`,
   pause: ({ on }) => lock(async () => { S.paused = on; if (!on) S.redo = true; await save(); badge(); }).then(() => { if (!on) start(); return view(); }),
-  exclude: ({ list }) => lock(async () => {
+  exclude: async ({ list }) => {   // checked outside lock(), which would log the refused text
     if (!Array.isArray(list)) throw new Error("bad list");
-    const more = setExclude(list);
-    await save(); return more;
-  }).then(more => { if (more) start(); return view(); }),
+    const bad = list.find(x => String(x).trim() && !siteName(x));
+    if (bad !== undefined) throw new Error(`"${String(bad).trim().slice(0, 60)}" isn't a website. Nothing was changed.`);
+    const more = await lock(async () => { const r = setExclude(list); await save(); return r; });
+    if (more) start();
+    return view();
+  },
   // A backup of the settings: its sites are added to the list here or, with replace, list and settings become the backup's.
   import: async ({ text, replace }) => {
     const b = parseSettings(text);   // throws before anything is changed
