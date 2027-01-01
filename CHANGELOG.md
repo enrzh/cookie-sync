@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.1 (2027-01-01)
 
 - New: search in the list of sites that are never synced. A full address also finds the entry that covers it.
 - New: **Back up or import settings** in the popup, as JSON. Import shows what would change first, then adds the backup's sites or replaces the settings; an invalid backup changes nothing. The sync code, the server and cookies are never part of it.
