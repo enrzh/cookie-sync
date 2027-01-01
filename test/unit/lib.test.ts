@@ -161,6 +161,22 @@ describe("siteName", () => {
       "a\nb.test", "a;b.test", "a,b.test", "a%20b.test", "user@shop.test", "https://user:pw@shop.test/", "a..test", "-a.test", "a-.test", "*.test", "1.2.3", "999.1.1.1", "[::1]",
       "a".repeat(64) + ".test", "a.".repeat(127) + "test", "www.".repeat(200_000) + "a.test", null, undefined, {}]) expect(L.siteName(x), String(x).slice(0, 80)).toBe("");
   });
+  // new URL() reads 010.0.0.1 as octal, so as 8.0.0.1: another address than the one typed.
+  const DOTS = [".", "\u3002", "\uff0e", "\uff61"];
+  test("refuses octal, hex and short IPv4 addresses, whatever dots and digits they are written with", () => {
+    for (const dot of DOTS) for (const ip of ["010.0.0.1", "0177.0.0.1", "127.0.0.01", "0x7f.0.0.1", "0x7f.0x0.0x0.0x1", "0x7f.1", "0x7f.0x1", "127.1", "127.0.0.0x1", "127.0.0.0x", "256.0.0.1"])
+      for (const x of [ip.replaceAll(".", dot), ip.replace(".", dot), `http://${ip.replaceAll(".", dot)}:80/x`, ip.replaceAll(".", dot) + dot])
+        expect(L.siteName(x), JSON.stringify(x)).toBe("");
+    for (const x of ["0x7f000001", "\uff10x7f000001", "\uff10\uff11\uff10.0.0.1", "010\u00ad.0.0.1", "\u200b010.0.0.1", "\uff12130706433", "\u00fc.test\\x"]) expect(L.siteName(x), JSON.stringify(x)).toBe("");
+  });
+  test("reads other dots and digits in a canonical address or name as the usual ones", () => {
+    for (const dot of DOTS) {
+      for (const x of ["127.0.0.1", "8.0.0.1", "shop.test", "0x7f.test"]) for (const y of [x.replaceAll(".", dot), x.replace(".", dot), x.replaceAll(".", dot) + dot])
+        expect(L.siteName(y), JSON.stringify(y)).toBe(x);
+      expect(L.siteName(`M\u00fcller${dot}test`)).toBe("xn--mller-kva.test");
+    }
+    expect(L.siteName("\uff11\uff12\uff17.0.0.1")).toBe("127.0.0.1");
+  });
 });
 
 describe("exclusion list", () => {

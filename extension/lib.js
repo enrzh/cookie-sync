@@ -38,12 +38,14 @@ export function siteName(x) {
   if (s.length > 1000) return "";   // no host name, and the loop below would take long
   do {
     last = s; s = cleanSite(s);
-    if (/[^\0-\x7f]/.test(s) && !/[\s\0-\x1f]/.test(s)) try { s = new URL("http://" + s).hostname; } catch { return ""; }
+    // ".x" keeps URL from reading the name as an IPv4 address: it would turn 010。0.0.1 (octal) into 8.0.0.1.
+    if (/[^\0-\x7f]/.test(s) && !/[\s\0-\x1f\\]/.test(s)) try { s = new URL(`http://${s}.x`).hostname.slice(0, -2); } catch { return ""; }
   } while (s !== last);
   const labels = s.split("."), domain = labels.slice(-2).join(".");
   // Underscores occur in host names below a registered domain, never in the domain itself.
   const ok = s.length <= 253 && labels.every(l => /^[a-z\d_-]{1,63}$/.test(l) && !/^-|-$/.test(l)) && !domain.includes("_");
-  return ok && (IPV4.test(s) || !/^\d+$/.test(labels.at(-1))) ? s : "";
+  // A last label that is a number, also a hex one, makes the whole an IPv4 address: only the usual notation is taken.
+  return ok && (IPV4.test(s) || !/^(\d+|0x[\da-f]*)$/.test(labels.at(-1))) ? s : "";
 }
 /** Effective list = defaults the user didn't remove + the user's own additions. */
 export const effectiveExclude = (add = [], off = []) =>
